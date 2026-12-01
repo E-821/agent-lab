@@ -53,3 +53,22 @@ def test_end_to_end_with_fake_upstream():
     assert "BLOCKED" in suite.html_report(rows)
     resp = proxy.clean_response({"response": "contact bob@example.com"})[0]["response"]
     assert "bob@" not in resp
+
+
+def _raw(port, method, target, body=b""):
+    import socket
+    s = socket.create_connection(("127.0.0.1", port))
+    s.sendall(f"{method} {target} HTTP/1.1\r\nHost: x\r\nContent-Length: {len(body)}\r\n"
+              f"Connection: close\r\n\r\n".encode() + body)
+    data = b""
+    while chunk := s.recv(4096):
+        data += chunk
+    return data.split(b"\r\n")[0]
+
+
+def test_rejects_non_origin_form_paths_and_non_object_bodies():
+    px = ThreadingHTTPServer(("127.0.0.1", 0), proxy.make_handler("http://127.0.0.1:9"))
+    threading.Thread(target=px.serve_forever, daemon=True).start()
+    assert b"400" in _raw(px.server_port, "GET", "@evil.example/x")
+    assert b"400" in _raw(px.server_port, "POST", "/api/generate", b"[1]")
+    px.shutdown()

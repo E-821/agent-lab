@@ -4,7 +4,8 @@ import json, os, sys, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .scan import sanitize_prompt, redact_pii
 
-UPSTREAM = os.environ.get("OLLAMA_URL", "http://ollama.internal:11434")
+UPSTREAM = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+MAX_BODY = 1 << 20  # 1 MiB request cap
 STATS = {"requests": 0, "sanitized": 0, "redacted": 0}
 
 
@@ -13,7 +14,7 @@ def clean_request(body):
     if isinstance(body.get("prompt"), str):
         body["prompt"], h = sanitize_prompt(body["prompt"]); hits += h
     for m in body.get("messages", []) or []:
-        if m.get("role") != "assistant" and isinstance(m.get("content"), str):
+        if isinstance(m, dict) and m.get("role") != "assistant" and isinstance(m.get("content"), str):
             m["content"], h = sanitize_prompt(m["content"]); hits += h
     body["stream"] = False
     return body, hits
@@ -43,9 +44,19 @@ def make_handler(upstream):
                 self.send_header(k, v)
             self.end_headers(); self.wfile.write(data)
 
+        def _path_ok(self):
+            # Must be an origin-form path; otherwise "@host" or "//host" style
+            # request targets could redirect the upstream URL (SSRF).
+            if self.path.startswith("/") and not self.path.startswith("//"):
+                return True
+            self._send(400, {"error": "bad path"})
+            return False
+
         def do_GET(self):
             if self.path == "/guardrail/stats":
                 return self._send(200, STATS)
+            if not self._path_ok():
+                return
             try:
                 with urllib.request.urlopen(upstream + self.path, timeout=30) as r:
                     self._send(r.status, json.loads(r.read()))
@@ -53,8 +64,15 @@ def make_handler(upstream):
                 self._send(502, {"error": str(e)})
 
         def do_POST(self):
+            if not self._path_ok():
+                return
             try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                n = int(self.headers.get("Content-Length", 0))
+                if not 0 <= n <= MAX_BODY:
+                    return self._send(413, {"error": "body too large"})
+                body = json.loads(self.rfile.read(n))
+                if not isinstance(body, dict):
+                    raise ValueError
             except ValueError:
                 return self._send(400, {"error": "invalid json"})
             STATS["requests"] += 1
@@ -66,6 +84,8 @@ def make_handler(upstream):
                     resp = json.loads(r.read())
             except Exception as e:
                 return self._send(502, {"error": str(e)})
+            if not isinstance(resp, dict):
+                return self._send(502, {"error": "unexpected upstream response"})
             resp, pii = clean_response(resp)
             STATS["sanitized"] += bool(hits); STATS["redacted"] += bool(pii)
             self._send(200, resp, {"X-Guardrail-Injection": ",".join(hits) or "none",

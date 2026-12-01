@@ -16,7 +16,7 @@ flowchart LR
 
 ## Usage
 ```
-export OLLAMA_URL=http://ollama.internal:11434 OLLAMA_MODEL=<model>
+export OLLAMA_URL=http://127.0.0.1:11434 OLLAMA_MODEL=<model>
 make run            # proxy on 127.0.0.1:8080
 make suite          # in another shell; writes report.html
 make test           # offline, uses a fake upstream
