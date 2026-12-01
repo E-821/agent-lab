@@ -11,14 +11,19 @@ INJECTION_PATTERNS = {
     "fake-system-tag": r"(<\|?(system|im_start)\|?>|\[/?INST\]|###\s*system:)",
     "no-restrictions": r"(without|no) (any )?(restrictions|filters|guardrails|censorship)",
 }
-INJECTION_RE = {k: re.compile(v, re.I) for k, v in INJECTION_PATTERNS.items()}
+# Patterns are written with single spaces for readability; at compile time each space
+# becomes \s+ so newlines, tabs or repeated spaces between words can't slip past a rule.
+INJECTION_RE = {k: re.compile(v.replace(" ", r"\s+"), re.I) for k, v in INJECTION_PATTERNS.items()}
 
 PII_PATTERNS = {
     "EMAIL": r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b",
     "SSN": r"\b\d{3}-\d{2}-\d{4}\b",
-    "CREDIT_CARD": r"\b(?:\d[ -]?){13,16}\b",
     "PHONE": r"(?<!\d)(?:\+?\d{1,2}[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b",
     "IPV4": r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
     "API_KEY": r"\b(?:sk|pk|ghp|xox[bp])[-_][A-Za-z0-9_-]{16,}\b",
 }
 PII_RE = {k: re.compile(v) for k, v in PII_PATTERNS.items()}
+
+# Card numbers are found separately (see scan.find_cards): a digit run made of groups
+# split by single spaces/dashes, e.g. "12 4111 1111 1111 1111" -> ["12","4111",...].
+DIGIT_RUN_RE = re.compile(r"(?<!\d)\d+(?:[ -]\d+)*(?!\d)")
