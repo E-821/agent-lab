@@ -36,7 +36,8 @@ def test_missed_checkins_still_flagged():
 
 
 def test_subsecond_chatter_not_flagged():
-    assert not analyze([(i * 0.1, "a", "b", "80", 0) for i in range(50)])[0]["flagged"]
+    # 50 connections within 5 s collapse into one check-in: the flow isn't even a candidate
+    assert not any(r["flagged"] for r in analyze([(i * 0.1, "a", "b", "80", 0) for i in range(50)]))
 
 
 def test_parse_ts_formats():
@@ -101,3 +102,83 @@ def test_min_events_below_two_does_not_crash(n):
 def test_cli_min_events_one(tmp_path):
     log = _write(tmp_path, "ts,src,dst,dport\n1,a,b,443\n")
     main([log, "--min-events", "1", "--json-out", str(tmp_path / "o.json")])
+
+
+
+# ---- regression tests for the second review ----
+from beacon.cli import table
+
+
+def _periodic(n, period=60.0, src="10.0.0.5", dst="203.0.113.9", port="443", start=1000.0, dup=False):
+    rows = []
+    for i in range(n):
+        rows.append((start + i * period, src, dst, port, 100))
+        if dup:
+            rows.append((start + i * period + 0.2, src, dst, port, 100))
+    return rows
+
+
+def test_two_or_few_events_never_flagged():
+    for n in (2, 3, 4):
+        assert [r for r in analyze(_periodic(n), min_events=1) if r["flagged"]] == [], n
+    assert analyze(_periodic(5), min_events=1)[0]["flagged"]
+
+
+def test_bom_csv_loads(tmp_path):
+    p = tmp_path / "b.csv"
+    p.write_bytes(b"\xef\xbb\xbfts,src,dst,dport\n1,a,b,443\n")
+    rows, bad = load_log(str(p))
+    assert len(rows) == 1 and bad == 0
+
+
+def test_wrong_header_is_an_error_not_zero_beacons(tmp_path):
+    log = _write(tmp_path, "time,src,dst,port\n1,a,b,443\n")
+    with pytest.raises(ValueError):
+        load_log(log)
+    assert main([log, "--json-out", str(tmp_path / "o.json")]) == 2
+
+
+def test_float_bytes_keep_the_row(tmp_path):
+    log = _write(tmp_path, "ts,src,dst,dport,bytes\n1,a,b,443,312.0\n2,a,b,443,1e3\n3,a,b,443,x\n")
+    rows, bad = load_log(log)
+    assert bad == 0 and [r[4] for r in rows] == [312, 1000, 0]
+
+
+def test_multiple_connections_per_checkin_still_detected():
+    r = analyze(_periodic(20, dup=True))
+    assert r[0]["flagged"] and r[0]["checkins"] == 20 and r[0]["events"] == 40
+
+
+def test_max_mad_ratio_cli_option(tmp_path):
+    # MAD-only beacon: regular with a few long gaps (missed check-ins) -> high CV, low MAD
+    rnd = random.Random(7)
+    ts = [i * 30.0 + rnd.uniform(-2, 2) for i in range(30)] + [30 * 29 + 600 + i * 30.0 + rnd.uniform(-2, 2) for i in range(10)]
+    log = _write(tmp_path, "ts,src,dst,dport\n" + "".join(f"{t},a,b,443\n" for t in ts))
+    out = tmp_path / "o.json"
+    main([log, "--max-cv", "0.01", "--json-out", str(out)])
+    assert len(json.loads(out.read_text())) == 1
+    main([log, "--max-cv", "0.01", "--max-mad-ratio", "0.01", "--json-out", str(out)])
+    assert json.loads(out.read_text()) == []
+
+
+def test_whitespace_and_port_format_merge_flows(tmp_path):
+    lines = "".join(f"{i * 60},10.0.0.5,{' 203.0.113.9' if i % 2 else '203.0.113.9'},{'0443' if i % 3 else '443.0'}\n"
+                    for i in range(10))
+    rows, _ = load_log(_write(tmp_path, "ts,src,dst,dport\n" + lines))
+    assert {(r[2], r[3]) for r in rows} == {("203.0.113.9", "443")}
+
+
+def test_clean_beacon_outranks_mad_only_flow():
+    rnd = random.Random(3)
+    clean = [(1000 + i * 60 + rnd.uniform(-3, 3), "c", "d", "443", 1) for i in range(40)]
+    ts = [i * 30.0 for i in range(30)] + [30 * 29 + 600 + i * 30.0 for i in range(10)]
+    mad_only = [(t, "m", "d", "443", 1) for t in ts]
+    res = analyze(clean + mad_only)
+    flagged = [r for r in res if r["flagged"]]
+    assert [r["src"] for r in flagged] == ["c", "m"] and all(r["score"] > 0 for r in flagged)
+
+
+def test_table_aligns_ipv6():
+    res = analyze(_periodic(10, src="2001:db8::1234:5678", dst="2001:db8:ffff::abcd:1"))
+    hdr, _, row = table(res).splitlines()
+    assert hdr.index("DST") == row.index("2001:db8:ffff::abcd:1")

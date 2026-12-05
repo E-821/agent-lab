@@ -6,10 +6,14 @@ from .detect import analyze, load_log
 
 
 def table(res):
-    hdr = f"{'SRC':<14}{'DST':<16}{'PORT':<6}{'N':>4}{'PERIOD':>9}{'CV':>7}{'MAD':>7}{'SCORE':>7}  FLAG"
+    # column widths follow the data, so IPv6 addresses / long hostnames stay aligned
+    ws = max([3] + [len(r["src"]) for r in res]) + 2
+    wd = max([3] + [len(r["dst"]) for r in res]) + 2
+    wp = max([4] + [len(r["dport"]) for r in res]) + 2
+    hdr = f"{'SRC':<{ws}}{'DST':<{wd}}{'PORT':<{wp}}{'N':>4}{'PERIOD':>9}{'CV':>7}{'MAD':>7}{'SCORE':>7}  FLAG"
     lines = [hdr, "-" * len(hdr)]
     for r in res:
-        lines.append(f"{r['src']:<14}{r['dst']:<16}{r['dport']:<6}{r['events']:>4}{r['period_s']:>9}"
+        lines.append(f"{r['src']:<{ws}}{r['dst']:<{wd}}{r['dport']:<{wp}}{r['events']:>4}{r['period_s']:>9}"
                      f"{r['cv']:>7}{r['mad_ratio']:>7}{r['score']:>7}  {'BEACON' if r['flagged'] else '-'}")
     return "\n".join(lines)
 
@@ -35,21 +39,34 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Detect C2 beaconing in connection logs (CSV: ts,src,dst,dport[,bytes])")
     p.add_argument("log")
     p.add_argument("--min-events", type=int, default=8)
-    p.add_argument("--max-cv", type=float, default=0.25)
+    p.add_argument("--max-cv", type=float, default=0.25, help="flag if CV <= this ...")
+    p.add_argument("--max-mad-ratio", type=float, default=0.2, help="... or if MAD/median <= this")
+    p.add_argument("--min-period", type=float, default=1.0,
+                   help="seconds; events closer than this are one check-in, shorter periods are ignored")
     p.add_argument("--json-out", default="candidates.json")
     p.add_argument("--plot")
     a = p.parse_args(argv)
-    rows, bad = load_log(a.log)
-    res = analyze(rows, min_events=a.min_events, max_cv=a.max_cv)
+    try:
+        rows, bad = load_log(a.log)
+    except (OSError, ValueError, UnicodeDecodeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    res = analyze(rows, min_events=a.min_events, max_cv=a.max_cv, min_period=a.min_period,
+                  max_mad_ratio=a.max_mad_ratio)
     cands = [r for r in res if r["flagged"]]
-    with open(a.json_out, "w") as f:
-        json.dump(cands, f, indent=2)
+    try:
+        with open(a.json_out, "w", encoding="utf-8") as f:
+            json.dump(cands, f, indent=2)
+    except OSError as e:
+        print(f"error: cannot write {a.json_out}: {e}", file=sys.stderr)
+        return 2
     print(table(res))
     print(f"\n{len(rows)} rows ({bad} malformed skipped), {len(res)} flows analysed, "
           f"{len(cands)} candidate beacon(s) -> {a.json_out}")
     if a.plot:
         plot(res, a.plot)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
