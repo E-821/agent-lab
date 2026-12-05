@@ -9,6 +9,8 @@ _NESTED = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]")
 
 def check_safe(pattern: str) -> None:
     """Raise ValueError if the pattern does not compile or looks ReDoS-prone."""
+    if not pattern.strip():
+        raise ValueError("empty pattern")
     try:
         re.compile(pattern)
     except re.error as e:

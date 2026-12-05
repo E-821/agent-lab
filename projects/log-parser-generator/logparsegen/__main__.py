@@ -19,7 +19,10 @@ def main(argv=None, chat=None):
     if a.offline:
         pat, rounds = generator.baseline_regex(train), 0
     else:
-        pat, _, rounds = generator.generate(train, chat=chat, max_rounds=a.rounds)
+        try:
+            pat, _, rounds = generator.generate(train, chat=chat, max_rounds=a.rounds)
+        except (RuntimeError, OSError) as e:
+            sys.exit(f"generation failed: {e}")
     rep = evaluate(pat, held)
     if a.json:
         print(json.dumps({"pattern": pat, "rounds": rounds, "heldout": rep.total,

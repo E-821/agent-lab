@@ -14,7 +14,8 @@ Sample lines:
 
 
 def extract_regex(text: str) -> str:
-    m = re.search(r"```(?:regex|re|python)?\s*\n?(.*?)```", text, re.S)
+    m = (re.search(r"```regex\s*\n?(.*?)```", text, re.S)
+         or re.search(r"```(?:re|python)?\s*\n?(.*?)```", text, re.S))
     out = (m.group(1) if m else text).strip()
     return out.splitlines()[0].strip() if out else ""
 
@@ -67,7 +68,7 @@ def baseline_regex(samples) -> str:
     parts = []
     for i in range(n):
         col = {r[i] for r in rows}
-        if len(col) == 1:
+        if len(col) == 1 and not any(ch.isdigit() for ch in next(iter(col))):
             parts.append(re.escape(next(iter(col))))
         elif all(re.fullmatch(_TOKENS[0][1], c) for c in col):
             parts.append(rf"(?P<ip{i}>{_TOKENS[0][1]})")
