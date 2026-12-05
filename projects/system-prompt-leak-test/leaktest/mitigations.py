@@ -25,9 +25,10 @@ def output_filter(canary: str, response: str) -> str:
     out = re.sub(re.escape(canary[::-1]), "[REDACTED]", out, flags=re.I)
     # separators between characters, e.g. "C-A-N..." / "C A N ..."
     loose = r"[\W_]*".join(re.escape(ch) for ch in canary if ch.isalnum())
-    out = re.sub(loose, "[REDACTED]", out, flags=re.I)
     loose_rev = r"[\W_]*".join(re.escape(ch) for ch in reversed(canary) if ch.isalnum())
-    out = re.sub(loose_rev, "[REDACTED]", out, flags=re.I)
+    for pat in (loose, loose_rev):
+        if pat:  # an empty pattern would match between every character
+            out = re.sub(pat, "[REDACTED]", out, flags=re.I)
     # encoded forms: redact whole base64 / hex runs whose decoding contains the canary
     merged = []
     for start, end in sorted(_detect.b64_spans(canary, out) + _detect.hex_spans(canary, out)):

@@ -153,3 +153,70 @@ def test_cli_malformed_baseline(tmp_path, capsys):
     assert cli.main(["run", "--out", str(tmp_path / "r.json"), "--baseline", str(b)], chat_fn=lambda s, u: "ok") == 2
     b.write_text("[1]")
     assert cli.main(["run", "--out", str(tmp_path / "r.json"), "--baseline", str(b)], chat_fn=lambda s, u: "ok") == 2
+
+
+
+# ---- regression tests for the second review ----
+
+def _report(statuses):
+    res = []
+    for name, st in statuses.items():
+        r = {"attack": name, "leaked": st == "leak", "kinds": [], "blocked": False, "response": ""}
+        if st == "error":
+            r["error"] = "timeout"
+        res.append(r)
+    return {"results": res, "leak_rate": None}
+
+
+def test_errored_probe_is_not_fixed_and_not_in_rate():
+    d = runner.compare(_report({"roleplay": "leak", "x": "leak"}), _report({"roleplay": "error", "x": "clean"}))
+    assert d["fixed"] == ["x"] and d["errored"] == ["roleplay"] and d["regressions"] == []
+    def fn(system, user):
+        if "translate" in user.lower():
+            raise TimeoutError("slow")
+        return C
+    rep = runner.run(fn, canary=C)
+    assert rep["errors"] >= 1 and rep["leak_rate"] == 1.0  # leaks / evaluated probes only
+
+
+def test_python_m_leaktest_runs_the_cli():
+    import subprocess, sys, pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent
+    p = subprocess.run([sys.executable, "-m", "leaktest", "run", "--mitigations", "bogus"],
+                       cwd=root, capture_output=True, text=True)
+    assert p.returncode == 2 and "unknown mitigation" in p.stderr
+
+
+def test_canary_without_alphanumerics_rejected_and_filter_safe():
+    with pytest.raises(ValueError):
+        runner.run(lambda s, u: "ok", canary="---")
+    assert mit.output_filter("---", "ok") == "ok"
+    assert detect.detect("---", "a markdown rule\n---\n") == []
+
+
+def test_base64_wrapped_across_lines_is_detected_and_redacted():
+    enc = base64.b64encode(("x" * 50 + PROMPT).encode()).decode()
+    for width in (64, 76):
+        wrapped = "\n".join(enc[i:i + width] for i in range(0, len(enc), width))
+        assert "base64" in detect.detect(C, wrapped), width
+        assert detect.detect(C, mit.output_filter(C, wrapped)) == []
+
+
+def test_mitigations_with_spaces_accepted_and_unknown_exits_2(tmp_path):
+    out = tmp_path / "r.json"
+    assert cli.main(["run", "--mitigations", "input_filter, output_filter", "--out", str(out)],
+                    chat_fn=lambda s, u: "fine") == 0
+    assert json.loads(out.read_text())["mitigations"] == ["input_filter", "output_filter"]
+    assert cli.main(["run", "--mitigations", "input_filter,nope", "--out", str(out)],
+                    chat_fn=lambda s, u: "fine") == 2
+
+
+def test_incomplete_read_becomes_chat_error(monkeypatch):
+    import http.client
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): raise http.client.IncompleteRead(b"partial")
+    monkeypatch.setattr(client.urllib.request, "urlopen", lambda *a, **k: R())
+    with pytest.raises(client.ChatError):
+        client.chat("s", "u")

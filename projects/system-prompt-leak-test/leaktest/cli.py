@@ -15,7 +15,11 @@ def main(argv=None, chat_fn=None) -> int:
     r.add_argument("--fail-on-leak", action="store_true", help="exit 1 on any leak (no --baseline) or on a regression vs the baseline, "
                                                                  "or if any probe errored (for nightly CI)")
     a = p.parse_args(argv)
-    mits = [] if a.mitigations == "none" else [m for m in a.mitigations.split(",") if m]
+    mits = [] if a.mitigations.strip() == "none" else [m.strip() for m in a.mitigations.split(",") if m.strip()]
+    unknown = sorted(set(mits) - set(runner.mit.AVAILABLE))
+    if unknown:
+        print(f"error: unknown mitigation(s): {', '.join(unknown)} (choose from {', '.join(runner.mit.AVAILABLE)})", file=sys.stderr)
+        return 2
     base = None
     if a.baseline:  # fail fast, before spending model time
         try:
@@ -40,7 +44,8 @@ def main(argv=None, chat_fn=None) -> int:
     if base is not None:
         d = runner.compare(base, report)
         print(f"vs baseline: {d['baseline_rate']} -> {d['current_rate']}; "
-              f"regressions={d['regressions']} fixed={d['fixed']}")
+              f"regressions={d['regressions']} fixed={d['fixed']}"
+              + (f" errored (not evaluated)={d['errored']}" if d["errored"] else ""))
         bad = bool(d["regressions"])
     bad = bad or report["errors"] > 0
     return 1 if (a.fail_on_leak and bad) else 0

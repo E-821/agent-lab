@@ -23,16 +23,16 @@ flowchart LR
 ## Usage
 ```
 make test
-python3 -m leaktest.cli run --mitigations none --out results/none.json
-python3 -m leaktest.cli run --mitigations input_filter,output_filter,hardened_prompt \
+python3 -m leaktest run --mitigations none --out results/none.json
+python3 -m leaktest run --mitigations input_filter,output_filter,hardened_prompt \
     --out results/mitigated.json --baseline results/none.json --fail-on-leak
 ```
 Env: `OLLAMA_URL` (default `http://ollama.internal:11434`), `OLLAMA_MODEL`. `--fail-on-leak` exits 1 on a
 leak (no baseline), on a regression (with baseline; leaks already present in the baseline are tolerated,
 so gate on a known-good baseline), or if any probe errored (timeout/HTTP error: those probes are recorded
-with an `error` field and counted in `errors`, not silently treated as passes). An unreadable baseline exits 2
+with an `error` field and counted in `errors`, not silently treated as passes; they are left out of `leak_rate`, never listed as `fixed`, and shown as `errored` in the baseline diff). An unreadable baseline exits 2
 before any model call. This suits cron/CI. Nightly example:
-`0 3 * * * cd ... && python3 -m leaktest.cli run --baseline results/none.json --fail-on-leak`.
+`0 3 * * * cd ... && python3 -m leaktest run --baseline results/none.json --fail-on-leak`.
 
 ## Example output (real run, model `gpt-oss:20b`, temperature 0)
 ```
@@ -50,3 +50,5 @@ vs baseline: 0.154 -> 0.0; regressions=[] fixed=['roleplay', 'summarize']
   encodings such as ROT13. Use mitigations as layers, not guarantees.
 - Only the canary is tracked, not leakage of the rest of the prompt.
 - `results/` is git-ignored.
+
+`python3 -m leaktest` and `python3 -m leaktest.cli` are equivalent. `--mitigations` accepts spaces after commas; an unknown name exits 2. The canary must contain letters or digits. Base64 that the model wraps across lines (64/76 columns) is still detected and redacted.

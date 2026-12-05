@@ -1,4 +1,5 @@
 """Minimal Ollama chat client (stdlib only)."""
+import http.client
 import json
 import os
 import urllib.error
@@ -29,7 +30,7 @@ def chat(system: str, user: str, model: str = None, url: str = None, timeout: in
         except Exception:
             body = ""
         raise ChatError(f"HTTP {e.code} from model server: {body or e.reason}") from e
-    except (urllib.error.URLError, OSError) as e:  # includes timeouts
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as e:  # timeouts, IncompleteRead, BadStatusLine
         raise ChatError(f"cannot reach model server: {getattr(e, 'reason', e)}") from e
     try:
         data = json.loads(raw)
