@@ -1,0 +1,4 @@
+report.html
+results.json
+__pycache__/
+.pytest_cache/
