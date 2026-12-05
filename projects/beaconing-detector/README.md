@@ -17,7 +17,8 @@ flowchart LR
 ```
 
 ## Method
-For each flow with >= `--min-events` events: `cv = std/mean` of intervals and
+Rows with a missing field or a non-finite timestamp are skipped and counted as malformed.
+For each flow with >= `--min-events` events (minimum effective value 2): `cv = std/mean` of intervals and
 `mad_ratio = MAD/median` (robust to missed check-ins). Flag if median period >= 1 s and
 `cv <= --max-cv` (0.25) or `mad_ratio <= 0.2`. Score = 1 − min(cv, mad_ratio).
 
