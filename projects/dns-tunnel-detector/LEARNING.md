@@ -1,7 +1,7 @@
 # Learning notes
 
 ## How it works
-Each query name is split into subdomain labels and a base domain. Encoded payloads make the subdomain text long and nearly random, so we compute Shannon entropy (average bits per character), total length, and label count, and flag anything above a threshold. Entropy is skipped for short strings because it is noisy there.
+Each query name is split into subdomain labels and a base domain. Encoded payloads make the subdomain text long and nearly random, so we compute Shannon entropy (average bits per character), total length, and label count, and flag anything above a threshold. Entropy is skipped for short strings because it is noisy there. For names like `<payload>.com` the leftmost label is tested too, so a payload can't hide by having no subdomain.
 
 ## Key concept
 Detecting covert channels via statistical features of protocol fields. Attackers must fit data into labels (<=63 chars each, 253 total), which leaves measurable fingerprints.

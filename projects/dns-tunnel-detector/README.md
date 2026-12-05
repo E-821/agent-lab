@@ -20,7 +20,7 @@ make test            # 8 offline tests
 make run             # generate sample.csv, detect, write flagged.json
 python3 -m dnstunnel.detector logs.csv --entropy 3.8 --length 70 --subdomains 5
 ```
-CSV needs a `qname` column; `timestamp`, `client`, `qtype` are passed through. Defaults: entropy > 3.5 bits/char (only on subdomain text of >=16 chars), length > 60, subdomains > 4.
+CSV needs a `qname` column (a UTF-8 BOM and header case are tolerated; a missing column is an error, exit 2); `timestamp`, `client`, `qtype` are passed through. Defaults: entropy > 3.5 bits/char (only on subdomain text of >=16 chars), length > 60, subdomains > 4 (`--min-entropy-len` adjusts the 16-char floor). Names with <=2 labels (`<payload>.com`) have their leftmost label tested for entropy. The flag rate counts only non-blank queries.
 
 ## Example output (from `make run`, 200 benign + 20 synthetic tunnel queries)
 ```
