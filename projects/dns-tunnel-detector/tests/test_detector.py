@@ -50,3 +50,56 @@ def test_cli(tmp_path, capsys):
     assert main([str(p), "--out", str(o)]) == 0
     assert len(json.loads(o.read_text())) == 5
     assert "flagged" in capsys.readouterr().out
+
+
+# --- regression tests for review findings ---
+import pytest
+from dnstunnel.detector import read_csv
+
+TUNNEL = "ieqh746yng7by3a4rogubbbayn3bo47owoo5sb2glshv3mts7zc6pz2.com"
+
+
+def test_single_label_under_tld_is_evaluated():
+    m, r, base = analyze(TUNNEL, Thresholds())
+    assert m["entropy"] > 3.5 and "high_entropy" in r
+
+
+def test_short_benign_two_label_names_still_clean():
+    for n in ("example.com", "github.com", "localhost"):
+        assert analyze(n, Thresholds())[1] == []
+
+
+def test_bom_header_is_read(tmp_path):
+    p = tmp_path / "b.csv"
+    p.write_bytes(b"\xef\xbb\xbfqname\n" + (TUNNEL + "\n").encode())
+    assert len(detect(read_csv(p))[0]) == 1
+
+
+def test_missing_qname_column_errors(tmp_path, capsys):
+    p = tmp_path / "f.csv"; p.write_text("foo\nbar.com\n")
+    with pytest.raises(ValueError):
+        read_csv(p)
+    assert main([str(p)]) == 2
+
+
+def test_missing_file_clean_error(tmp_path, capsys):
+    assert main([str(tmp_path / "nope.csv")]) == 2
+    assert "error" in capsys.readouterr().err
+
+
+def test_flag_rate_ignores_blank_rows(tmp_path, capsys):
+    p = tmp_path / "r.csv"
+    # whitespace-only qnames are blank rows that must not count as queries
+    p.write_text("qname,client\n" + TUNNEL + ",a\n" + " ,a\n" * 50)
+    main([str(p), "--out", str(tmp_path / "o.json")])
+    out = capsys.readouterr().out
+    assert "queries" in out and "100.0%" in out
+
+
+def test_min_entropy_len_cli(tmp_path):
+    p = tmp_path / "h.csv"; o = tmp_path / "o.json"
+    p.write_text("qname\na3f9c1e07b2d54f.evil.com\n")
+    main([str(p), "--out", str(o)])
+    assert json.loads(o.read_text()) == []
+    main([str(p), "--out", str(o), "--min-entropy-len", "10"])
+    assert len(json.loads(o.read_text())) == 1

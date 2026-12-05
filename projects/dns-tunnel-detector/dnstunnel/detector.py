@@ -30,6 +30,11 @@ def split_name(qname):
 def analyze(qname, th):
     subs, base = split_name(qname)
     sub_str = "".join(subs)
+    if not subs:
+        # Name is <=2 labels (e.g. "<payload>.com"): the leftmost label is attacker-controlled
+        # too, so evaluate it rather than an empty string.
+        labels = [l for l in qname.strip().strip(".").lower().split(".") if l]
+        sub_str = labels[0] if labels else ""
     m = {"entropy": round(shannon(sub_str), 3), "length": len(qname.strip(".")),
          "subdomains": len(subs)}
     reasons = []
@@ -58,8 +63,18 @@ def detect(rows, th=None):
 
 
 def read_csv(path):
-    with open(path, newline="") as f:
-        return list(csv.DictReader(f))
+    """Read rows; tolerate a UTF-8 BOM and header case/whitespace; fail loudly without qname."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rd = csv.DictReader(f)
+        if rd.fieldnames:
+            rd.fieldnames = [(n or "").strip().lower() for n in rd.fieldnames]
+        if not rd.fieldnames or "qname" not in rd.fieldnames:
+            raise ValueError(f"{path}: no 'qname' column found (header: {rd.fieldnames})")
+        return list(rd)
+
+
+def count_valid(rows):
+    return sum(1 for r in rows if (r.get("qname") or "").strip())
 
 
 def summary_table(total, flagged, per_domain):
@@ -78,15 +93,23 @@ def main(argv=None):
     ap.add_argument("--entropy", type=float, default=d.entropy)
     ap.add_argument("--length", type=int, default=d.length)
     ap.add_argument("--subdomains", type=int, default=d.subdomains)
+    ap.add_argument("--min-entropy-len", type=int, default=d.min_entropy_len,
+                    help="minimum subdomain text length before the entropy test applies")
     a = ap.parse_args(argv)
-    rows = read_csv(a.csv)
-    flagged, per_domain = detect(rows, Thresholds(a.entropy, a.length, a.subdomains))
+    try:
+        rows = read_csv(a.csv)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    flagged, per_domain = detect(rows, Thresholds(a.entropy, a.length, a.subdomains,
+                                                  a.min_entropy_len))
     js = json.dumps(flagged, indent=2)
     if a.out:
-        open(a.out, "w").write(js)
+        with open(a.out, "w") as f:
+            f.write(js)
     else:
         print(js)
-    print(summary_table(len(rows), flagged, per_domain), file=sys.stderr if not a.out else sys.stdout)
+    print(summary_table(count_valid(rows), flagged, per_domain), file=sys.stderr if not a.out else sys.stdout)
     return 0
 
 
