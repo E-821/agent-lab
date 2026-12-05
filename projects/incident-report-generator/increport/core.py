@@ -10,19 +10,38 @@ MAX_LINES = 400          # cap prompt size
 MAX_TEXT = 1500          # cap per LLM-supplied field
 
 ACCESS_RE = re.compile(
-    r'^(?P<ip>\S+) \S+ \S+ \[(?P<ts>[^\]]+)\] "(?P<method>[A-Z]+) (?P<path>\S+)[^"]*" '
+    r'^(?P<ip>\S+) \S+ \S+ \[(?P<ts>[^\]]+)\] "(?P<method>[A-Za-z][A-Za-z-]*) (?P<path>\S+)[^"]*" '
     r'(?P<status>\d{3}) \S+(?: "[^"]*" "(?P<ua>[^"]*)")?')
 
-# (label, regex applied to the URL-decoded request) — defensive indicators only
+# (label, regex applied to the normalised request) — defensive indicators only
 INDICATORS = [
     ("SQL injection: UNION SELECT", re.compile(r"union\s+(all\s+)?select", re.I)),
-    ("SQL injection: boolean tautology", re.compile(r"'\s*or\s*'?\d+'?\s*=\s*'?\d+", re.I)),
+    ("SQL injection: boolean tautology", re.compile(r"(?:'|\b)\s*or\s*'?\d+'?\s*=\s*'?\d+", re.I)),
     ("SQL injection: time-based (SLEEP)", re.compile(r"\b(sleep|benchmark)\s*\(", re.I)),
-    ("SQL injection: stray quote probe", re.compile(r"id=[^&\s]*'(?:&|$|\s)")),
-    ("XSS: script/event-handler payload", re.compile(r"<\s*script|onerror\s*=|onload\s*=|javascript:", re.I)),
+    ("SQL injection: stray quote probe", re.compile(r"=[^&\s]*'(?:&|$|\s)")),
+    ("XSS: script/event-handler payload", re.compile(r"<\s*script|<[^>]*\bon[a-z]+\s*=|onerror\s*=|onload\s*=|javascript:", re.I)),
     ("Path traversal", re.compile(r"\.\./|\.\.\\")),
-    ("Automated scanner user-agent", re.compile(r"sqlmap|nikto|nmap|dirbuster|gobuster", re.I)),
 ]
+# Matched against the User-Agent only, never the URL (a path like /docs/nikto-guide.html is benign).
+UA_INDICATORS = [("Automated scanner user-agent", re.compile(r"sqlmap|nikto|nmap|dirbuster|gobuster", re.I))]
+_SQL_COMMENT = re.compile(r"/\*.*?\*/")
+
+
+def normalise(s: str) -> str:
+    """URL-decode repeatedly (defeats double/triple encoding) and turn SQL comments into spaces."""
+    for _ in range(4):
+        d = unquote_plus(s)
+        if d == s:
+            break
+        s = d
+    return _SQL_COMMENT.sub(" ", s)
+
+
+def scan(text: str, ua: str = "") -> list[str]:
+    n = normalise(text)
+    return [l for l, rx in INDICATORS if rx.search(n)] + [l for l, rx in UA_INDICATORS if ua and rx.search(ua)]
+
+
 DB_ERROR_RE = re.compile(r"ERROR \d+ \(\w+\)|SQL syntax|SQLSTATE", re.I)
 
 
@@ -54,8 +73,7 @@ def extract_facts(lines: list[str]) -> Facts:
     for line in lines:
         m = ACCESS_RE.match(line)
         if m:
-            decoded = unquote_plus(m["path"]) + " " + (m["ua"] or "")
-            tags = [lbl for lbl, rx in INDICATORS if rx.search(decoded)]
+            tags = scan(m["path"], m["ua"] or "")
             if tags:
                 _add(f.attackers, m["ip"])
                 _add(f.hosts, "web: " + m["path"].split("?")[0])
@@ -63,7 +81,9 @@ def extract_facts(lines: list[str]) -> Facts:
                 _add(f.tags, t)
             f.events.append(Fact(m["ts"], m["ip"], f'{m["method"]} {unquote_plus(m["path"])} (HTTP {m["status"]})', tags))
         else:
+            # Not a parseable access line (odd format): still scan it, but we can't attribute an IP.
             tags = ["Database error / query evidence"] if DB_ERROR_RE.search(line) or "query executed" in line else []
+            tags += [t for t in scan(line) if t not in tags]
             src = line.split("[", 1)[0].split(":", 1)[0].strip() or "unknown"
             for t in tags:
                 _add(f.tags, t)
