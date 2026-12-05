@@ -1,0 +1,4 @@
+sample.csv
+flagged.json
+__pycache__/
+.pytest_cache/
