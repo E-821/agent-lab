@@ -1,7 +1,7 @@
 # Learning notes
 
 ## How it works
-1. Parse each log line with regexes: Apache access lines get URL-decoded and checked against attack indicators; other lines are checked for DB errors.
+1. Parse each log line with regexes: Apache access lines get URL-decoded (repeatedly, to defeat double encoding) and checked against attack indicators; other lines are checked for DB errors.
 2. Build the timeline, attacker IPs and affected assets from those matches (no LLM involved).
 3. Ask the LLM for JSON with severity, summary, root cause, impact and remediation only. The logs go inside a randomly-tagged fence.
 4. Validate the JSON; on failure use rule-based text. Render escaped markdown.

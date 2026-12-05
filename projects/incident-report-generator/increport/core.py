@@ -1,6 +1,6 @@
 """Incident report generator: deterministic fact extraction + LLM narrative + safe rendering."""
 from __future__ import annotations
-import json, os, re, secrets, urllib.request
+import json, os, re, secrets, urllib.error, urllib.request
 from dataclasses import dataclass, field
 from urllib.parse import unquote_plus
 
@@ -121,7 +121,7 @@ def parse_response(text: str) -> dict:
         raise ValueError("model JSON is not an object")
     out = {"severity": str(d.get("severity", "")).lower()}
     if out["severity"] not in SEVERITIES:
-        out["severity"] = "medium"
+        raise ValueError(f"invalid severity: {str(d.get('severity'))[:40]!r}")
     for k in ("executive_summary", "root_cause", "impact"):
         v = d.get(k)
         if not isinstance(v, str) or not v.strip():
@@ -142,8 +142,29 @@ def ollama_generate(prompt: str, url=None, model=None, timeout=300) -> str:
     body = json.dumps({"model": model, "prompt": prompt, "stream": False, "format": "json",
                        "options": {"temperature": 0}}).encode()
     req = urllib.request.Request(url + "/api/generate", body, {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())["response"]
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Ollama HTTP {e.code}: {_upstream_error(e.read())}") from None
+    try:
+        d = json.loads(raw)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"Ollama returned non-JSON: {_upstream_error(raw)}") from None
+    if not isinstance(d, dict) or not isinstance(d.get("response"), str):
+        raise RuntimeError(f"Ollama error: {_upstream_error(raw)}")
+    return d["response"]
+
+
+def _upstream_error(raw: bytes) -> str:
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    try:
+        d = json.loads(text)
+        if isinstance(d, dict) and d.get("error"):
+            text = str(d["error"])
+    except json.JSONDecodeError:
+        pass
+    return " ".join(text.split())[:300] or "empty response"
 
 
 def offline_narrative(facts: Facts) -> dict:
@@ -158,6 +179,16 @@ def offline_narrative(facts: Facts) -> dict:
            "Run the application's DB account with least privilege; rotate any exposed credentials."]
     if xss and not sqli:
         rem[0] = "Apply context-aware output encoding and a strict Content-Security-Policy."
+    if not facts.tags:
+        return {
+            "severity": "low",
+            "executive_summary": f"No attack indicators were detected in {facts.total_lines} log lines reviewed; "
+                                 "no incident is confirmed by this evidence.",
+            "root_cause": "Not determined: the supplied logs contain no known attack indicators.",
+            "impact": "No impact identified from the supplied logs.",
+            "remediation": ["Confirm the log source and time window are the ones that matter.",
+                            "Keep monitoring; widen the log scope if an incident is still suspected."],
+        }
     return {
         "severity": "high" if sqli else "medium",
         "executive_summary": f"{kind[0].upper() + kind[1:]} attack against the lab web application from {who}; "
@@ -166,6 +197,10 @@ def offline_narrative(facts: Facts) -> dict:
         "impact": "Attacker-controlled queries/scripts executed; data in the affected tables may have been read.",
         "remediation": rem,
     }
+
+
+def severity_floor(facts: Facts) -> str:
+    return offline_narrative(facts)["severity"]
 
 
 def md_safe(s: str) -> str:
@@ -200,6 +235,10 @@ def generate(lines, llm=ollama_generate, offline=False, source=""):
     else:
         try:
             n = parse_response(llm(build_prompt(lines, facts))); n["generator"] = "LLM"
+            floor = severity_floor(facts)
+            if SEVERITIES.index(n["severity"]) < SEVERITIES.index(floor):
+                note = f"model severity '{n['severity']}' is below what the detected indicators imply; raised to '{floor}'"
+                n["severity"] = floor
         except Exception as e:
             note = f"LLM failed ({type(e).__name__}: {e}); used offline fallback"
             n = offline_narrative(facts); n["generator"] = "offline rules (LLM fallback)"

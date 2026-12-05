@@ -13,14 +13,26 @@ def main(argv=None) -> int:
         print(f"error: {e}", file=sys.stderr); return 2
     if not lines:
         print("error: log file is empty", file=sys.stderr); return 2
+    ref = None
+    if a.reference:  # read first: fail before printing anything
+        try:
+            with open(a.reference, encoding="utf-8") as fh:
+                ref = fh.read()
+        except OSError as e:
+            print(f"error: cannot read reference: {e}", file=sys.stderr); return 2
     md, note = generate(lines, offline=a.offline, source=a.logs)
     if note: print("warning:", note, file=sys.stderr)
     if a.out:
-        open(a.out, "w", encoding="utf-8").write(md); print(f"wrote {a.out}")
+        try:
+            with open(a.out, "w", encoding="utf-8") as fh:
+                fh.write(md)
+        except OSError as e:
+            print(f"error: cannot write report: {e}", file=sys.stderr); return 2
+        print(f"wrote {a.out}")
     else:
         print(md)
-    if a.reference:
-        c = compare(md, open(a.reference, encoding="utf-8").read())
+    if ref is not None:
+        c = compare(md, ref)
         print(f"section coverage {c['section_coverage']:.0%}, fact coverage {c['fact_coverage']:.0%}")
         if c["missing_sections"]: print("missing sections:", ", ".join(c["missing_sections"]))
         if c["missing_facts"]: print("missing facts:", "; ".join(c["missing_facts"]))

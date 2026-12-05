@@ -30,7 +30,8 @@ def test_prompt_fence_nonce_and_data_declaration():
 
 def test_parse_ok_and_severity_normalised():
     assert parse_response(json.dumps(GOOD))["severity"] == "high"
-    assert parse_response(json.dumps({**GOOD, "severity": "apocalyptic"}))["severity"] == "medium"
+    with pytest.raises(ValueError, match="severity"):   # invalid severity is rejected, not coerced
+        parse_response(json.dumps({**GOOD, "severity": "apocalyptic"}))
 
 @pytest.mark.parametrize("bad", ["not json", "[]", json.dumps({**GOOD, "root_cause": ""}),
                                  json.dumps({**GOOD, "remediation": []})])

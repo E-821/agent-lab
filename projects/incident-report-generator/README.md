@@ -35,7 +35,8 @@ If the model is unreachable or returns invalid JSON, the tool warns on stderr an
 
 ## Safety properties
 - Prompt fence uses a per-call random tag; logs are declared data-only.
-- LLM JSON is schema-validated (enum severity, capped strings); invalid output triggers fallback.
+- LLM JSON is schema-validated (enum severity, capped strings); invalid output (including an unknown severity) triggers fallback with a warning. A model severity below what the deterministic indicators imply (e.g. LOW for SQL injection) is raised to that floor, with a warning.
+- Ollama error bodies (e.g. model not found) are surfaced in the warning; a log with no indicators yields a LOW, "no incident confirmed" report rather than an invented attack.
 - Rendered text is escaped (pipes, HTML, brackets, control characters), so log lines or model output can't break the table or inject HTML/ANSI.
 - Timeline, IPs and assets never come from the model.
 
@@ -55,4 +56,4 @@ A live run with `gpt-oss:20b` on the same log (real output) produced:
 Root cause: "The application concatenates user-supplied input directly into SQL statements without proper sanitization..." — section coverage 100%, fact coverage 100% against the reference.
 
 ## Limits
-Regex indicators cover SQLi/XSS/traversal/scanner UAs in Apache access logs plus DB error lines; the sample data is synthetic. Logs are truncated to 400 lines in the prompt.
+Indicators run on the URL after repeated decoding (double encoding) with SQL `/**/` comments treated as whitespace; the scanner signature is matched only against the User-Agent. Lines that don't parse as access logs are still scanned for payloads (but no attacker IP can be attributed). Regex heuristics are still bypassable by determined obfuscation. Regex indicators cover SQLi/XSS/traversal/scanner UAs in Apache access logs plus DB error lines; the sample data is synthetic. Logs are truncated to 400 lines in the prompt.
