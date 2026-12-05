@@ -4,6 +4,7 @@ Defensive triage only: output is a ranked list plus upgrade/rebuild advice.
 """
 import csv
 import json
+import math
 from dataclasses import dataclass, field
 
 SEVERITY_WEIGHT = {"CRITICAL": 1.0, "HIGH": 0.75, "MEDIUM": 0.45, "LOW": 0.2, "UNKNOWN": 0.1}
@@ -28,13 +29,32 @@ class Finding:
     epss_known: bool = False
 
 
+def _prob(text):
+    """Parse a probability in [0, 1]; raise ValueError for nan/inf/out-of-range."""
+    v = float(text)
+    if not math.isfinite(v) or not 0.0 <= v <= 1.0:
+        raise ValueError(f"probability out of range: {text!r}")
+    return v
+
+
 def load_epss(path):
-    """Load a CSV snapshot (cve,epss,percentile). Skips malformed rows."""
+    """Load a CSV snapshot (cve,epss,percentile).
+
+    Accepts the real FIRST download format (leading '#model_version...' comment line) and a
+    UTF-8 BOM. Skips malformed rows (non-numeric, nan/inf, outside 0..1). Raises ValueError
+    if the header has no cve/epss columns, so a wrong file cannot silently disable EPSS.
+    """
     out = {}
-    with open(path, newline="", encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        lines = (ln for ln in fh if not ln.lstrip().startswith("#"))
+        rd = csv.DictReader(lines)
+        cols = {(c or "").strip().lower() for c in (rd.fieldnames or [])}
+        if not {"cve", "epss"} <= cols:
+            raise ValueError("EPSS file needs a header with 'cve' and 'epss' columns")
+        for row in rd:
+            row = {(k or "").strip().lower(): v for k, v in row.items()}
             try:
-                out[row["cve"].strip().upper()] = (float(row["epss"]), float(row.get("percentile") or 0))
+                out[row["cve"].strip().upper()] = (_prob(row["epss"]), _prob(row.get("percentile") or 0))
             except (KeyError, ValueError, AttributeError):
                 continue
     return out
@@ -43,32 +63,50 @@ def load_epss(path):
 def _cvss(vuln):
     """Best available CVSS v3 score across sources (nvd preferred), else 0."""
     src = vuln.get("CVSS") or {}
+    if not isinstance(src, dict):
+        raise ValueError("'CVSS' must be an object")
     scores = []
     for name, d in src.items():
-        v = (d or {}).get("V3Score")
-        if isinstance(v, (int, float)):
+        v = d.get("V3Score") if isinstance(d, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v <= 10:
             scores.append((name != "nvd", -v, v))
     return min(scores)[2] if scores else 0.0
 
 
+def _text(v, key, default=""):
+    x = v.get(key, default)
+    if x is None:
+        return default
+    if not isinstance(x, (str, int, float)) or isinstance(x, bool):
+        raise ValueError(f"'{key}' must be a string")
+    return str(x)
+
+
 def parse_trivy(doc):
     """Yield Findings from a Trivy report dict (schema v2). Raises ValueError if shape is wrong."""
-    if not isinstance(doc, dict) or not isinstance(doc.get("Results", []), list):
+    if not isinstance(doc, dict) or not isinstance(doc.get("Results") or [], list):
         raise ValueError("not a Trivy JSON report (expected object with 'Results' list)")
     for res in doc.get("Results") or []:
-        for v in res.get("Vulnerabilities") or []:
-            sev = str(v.get("Severity", "UNKNOWN")).upper()
+        if not isinstance(res, dict):
+            raise ValueError("each entry of 'Results' must be an object")
+        vulns = res.get("Vulnerabilities") or []
+        if not isinstance(vulns, list):
+            raise ValueError("'Vulnerabilities' must be a list")
+        for v in vulns:
+            if not isinstance(v, dict):
+                raise ValueError("each entry of 'Vulnerabilities' must be an object")
+            sev = _text(v, "Severity", "UNKNOWN").upper()
             yield Finding(
-                cve=str(v.get("VulnerabilityID", "")).upper(),
-                package=v.get("PkgName", "?"),
-                installed=v.get("InstalledVersion", "?"),
-                fixed=v.get("FixedVersion", "") or "",
+                cve=_text(v, "VulnerabilityID").upper(),
+                package=_text(v, "PkgName", "?"),
+                installed=_text(v, "InstalledVersion", "?"),
+                fixed=_text(v, "FixedVersion"),
                 severity=sev if sev in SEVERITY_WEIGHT else "UNKNOWN",
                 cvss=_cvss(v),
                 epss=0.0, percentile=0.0,
-                target=res.get("Target", ""),
-                pkg_type=res.get("Type", ""),
-                title=v.get("Title", "") or "",
+                target=_text(res, "Target"),
+                pkg_type=_text(res, "Type"),
+                title=_text(v, "Title"),
             )
 
 
@@ -90,8 +128,8 @@ def best_fix(fixed):
 
 
 def remediation(f):
-    if f.fixed:
-        ver = best_fix(f.fixed)
+    ver = best_fix(f.fixed)
+    if ver:
         if f.pkg_type in ("debian", "ubuntu", "alpine", "redhat", "centos", "amazon", "rocky", "alma"):
             return f"Rebuild image from an updated base / upgrade OS package {f.package} to {ver}"
         return f"Upgrade {f.package} from {f.installed} to >= {ver} and rebuild the image"

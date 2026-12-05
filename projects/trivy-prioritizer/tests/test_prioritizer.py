@@ -77,3 +77,73 @@ def test_cli_errors(tmp_path, capsys):
     bad.write_text("{nope")
     assert main([str(bad), "--epss", EPSS]) == 2
     assert main([str(tmp_path / "missing.json"), "--epss", EPSS]) == 2
+
+
+# ---- regressions from independent review ----
+def _report(**vuln):
+    base = {"VulnerabilityID": "CVE-1", "PkgName": "a", "InstalledVersion": "1", "Severity": "HIGH"}
+    base.update(vuln)
+    return {"Results": [{"Target": "t", "Type": "pip", "Vulnerabilities": [base]}]}
+
+
+def test_epss_real_first_format_with_comment_line(tmp_path):
+    p = tmp_path / "e.csv"
+    p.write_text("#model_version:v2025.03.14,score_date:2025-01-01\ncve,epss,percentile\nCVE-1,0.5,0.9\n")
+    assert load_epss(str(p)) == {"CVE-1": (0.5, 0.9)}
+
+
+def test_epss_bom_file(tmp_path):
+    p = tmp_path / "e.csv"
+    p.write_bytes(b"\xef\xbb\xbfcve,epss,percentile\nCVE-1,0.5,0.9\n")
+    assert "CVE-1" in load_epss(str(p))
+
+
+def test_epss_wrong_header_is_error_not_silent(tmp_path, capsys):
+    p = tmp_path / "e.csv"
+    p.write_text("id,score\nCVE-1,0.5\n")
+    with pytest.raises(ValueError):
+        load_epss(str(p))
+    assert main([SAMPLE, "--epss", str(p)]) == 2
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-0.1", "5.0"])
+def test_epss_rejects_nonfinite_and_out_of_range(tmp_path, bad):
+    p = tmp_path / "e.csv"
+    p.write_text(f"cve,epss,percentile\nCVE-2,{bad},0\nCVE-3,0.1,{bad}\nCVE-4,0.2,0.3\n")
+    assert list(load_epss(str(p))) == ["CVE-4"]
+
+
+@pytest.mark.parametrize("v", [float("nan"), float("inf"), 99.0, True])
+def test_cvss_ignores_invalid_scores(v):
+    doc = _report(CVSS={"nvd": {"V3Score": v}})
+    f = prioritize(doc, {})[0]
+    assert f.cvss == 0.0 and f.score == f.score and f.score <= 100
+
+
+@pytest.mark.parametrize("doc", [
+    {"Results": [1]},
+    {"Results": [{"Vulnerabilities": ["x"]}]},
+    {"Results": [{"Vulnerabilities": {"a": 1}}]},
+    _report(CVSS=[1]),
+    _report(FixedVersion=["1"]),
+    _report(PkgName={"x": 1}),
+])
+def test_malformed_shapes_raise_valueerror(doc):
+    with pytest.raises(ValueError):
+        prioritize(doc, {})
+
+
+def test_malformed_shape_cli_exit_2(tmp_path, capsys):
+    bad = tmp_path / "b.json"
+    bad.write_text('{"Results":[1]}')
+    assert main([str(bad), "--epss", EPSS]) == 2
+    assert "error" in capsys.readouterr().err
+
+
+def test_separator_only_fixed_version_means_no_fix():
+    f = prioritize(_report(FixedVersion=","), {})[0]
+    assert "No fix published" in f.remediation and ">=  " not in f.remediation
+
+
+def test_results_null_is_empty_report():
+    assert prioritize({"Results": None}, {}) == []

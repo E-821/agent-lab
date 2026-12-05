@@ -24,7 +24,7 @@ python3 -m prioritizer REPORT.json --epss data/epss_snapshot.csv [--format table
 ```
 Exit codes: 0 ok, 1 gate tripped, 2 bad input.
 
-`data/sample_trivy.json` and `data/epss_snapshot.csv` are small hand-made samples (EPSS values are illustrative, not current — refresh from FIRST's daily CSV for real use).
+`data/sample_trivy.json` and `data/epss_snapshot.csv` are small hand-made samples (EPSS values are illustrative, not current — refresh from FIRST's daily CSV for real use). The loader accepts FIRST's format as downloaded (leading `#model_version...` comment line, optional BOM), skips rows whose values are non-numeric/nan/outside 0–1, and exits 2 if the file has no `cve`/`epss` header. Malformed Trivy JSON shapes also exit 2 (never a traceback), so exit 1 always means "gate tripped".
 
 ## Example output (`make run`)
 ```
