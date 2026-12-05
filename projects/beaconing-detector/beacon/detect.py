@@ -1,5 +1,6 @@
 """Beaconing detection: periodic connection patterns via inter-arrival statistics."""
 import csv
+import math
 import statistics
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -8,12 +9,15 @@ from datetime import datetime, timezone
 def parse_ts(s):
     s = s.strip()
     try:
-        return float(s)
+        v = float(s)
     except ValueError:
         d = datetime.fromisoformat(s.replace("Z", "+00:00"))
         if d.tzinfo is None:
             d = d.replace(tzinfo=timezone.utc)
         return d.timestamp()
+    if not math.isfinite(v):  # float() accepts nan/inf, which poison the statistics
+        raise ValueError(f"non-finite timestamp: {s!r}")
+    return v
 
 
 def load_log(path):
@@ -22,6 +26,9 @@ def load_log(path):
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
             try:
+                # DictReader fills missing trailing fields with None: treat as malformed
+                if any(r.get(k) in (None, "") for k in ("ts", "src", "dst", "dport")):
+                    raise ValueError("missing field")
                 rows.append((parse_ts(r["ts"]), r["src"], r["dst"], str(r["dport"]),
                              int(r.get("bytes") or 0)))
             except (KeyError, ValueError, TypeError):
@@ -42,7 +49,7 @@ def analyze(rows, min_events=8, max_cv=0.25, min_period=1.0, max_mad_ratio=0.2):
     out = []
     for (src, dst, port), ev in flows.items():
         ts = sorted(t for t, _ in ev)
-        if len(ts) < min_events:
+        if len(ts) < max(min_events, 2):  # need >= 1 interval
             continue
         iv = [b - a for a, b in zip(ts, ts[1:])]
         mean = statistics.fmean(iv)

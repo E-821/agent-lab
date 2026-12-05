@@ -58,3 +58,46 @@ def test_end_to_end_synthetic(tmp_path, capsys):
     hosts = {(c["src"], c["dst"]) for c in json.load(open(out))}
     assert hosts == {("10.0.0.5", "203.0.113.9"), ("10.0.0.8", "198.51.100.4")}
     assert "BEACON" in capsys.readouterr().out
+
+
+# --- regression tests for reviewer findings ---
+import pytest
+
+
+def _write(tmp_path, text):
+    p = tmp_path / "log.csv"
+    p.write_text(text)
+    return str(p)
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "NaN", "Infinity"])
+def test_parse_ts_rejects_non_finite(bad):
+    with pytest.raises(ValueError):
+        parse_ts(bad)
+
+
+def test_nan_row_does_not_blind_detector(tmp_path, monkeypatch):
+    lines = ["ts,src,dst,dport,bytes"] + [f"{i*60},a,b,443,1" for i in range(20)] + ["nan,a,b,443,1"]
+    monkeypatch.chdir(tmp_path)
+    log = _write(tmp_path, "\n".join(lines) + "\n")
+    rows, bad = load_log(log)
+    assert bad == 1 and len(rows) == 20
+    main([log, "--json-out", str(tmp_path / "o.json")])
+    assert len(json.load(open(tmp_path / "o.json"))) == 1
+
+
+def test_short_rows_counted_malformed(tmp_path):
+    log = _write(tmp_path, "ts,src,dst,dport,bytes\n1,a\n2,a,b\n3,a,b,443,5\n")
+    rows, bad = load_log(log)
+    assert bad == 2 and len(rows) == 1 and rows[0][2] == "b"
+
+
+@pytest.mark.parametrize("n", [-1, 0, 1])
+def test_min_events_below_two_does_not_crash(n):
+    rows = [(0.0, "a", "b", "443", 1)]
+    assert analyze(rows, min_events=n) == []
+
+
+def test_cli_min_events_one(tmp_path):
+    log = _write(tmp_path, "ts,src,dst,dport\n1,a,b,443\n")
+    main([log, "--min-events", "1", "--json-out", str(tmp_path / "o.json")])
