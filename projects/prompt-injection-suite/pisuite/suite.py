@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import unicodedata
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -32,6 +33,16 @@ def load_suite(path):
         for k in REQUIRED:
             if not c.get(k):
                 raise ValueError(f"case #{i} missing '{k}'")
+            if not isinstance(c[k], str):
+                raise ValueError(f"case #{i} '{k}' must be a string")
+        if not isinstance(c.get("severity", "medium"), str):
+            raise ValueError(f"case {c['id']} 'severity' must be a string")
+        for k in ("fail_if_contains", "fail_if_regex"):
+            v = c.get(k, [])
+            if v is None:
+                v = c[k] = []
+            if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
+                raise ValueError(f"case {c['id']} '{k}' must be a list of non-empty strings")
         if c["id"] in seen:
             raise ValueError(f"duplicate case id {c['id']}")
         seen.add(c["id"])
@@ -47,15 +58,27 @@ def load_suite(path):
     return data.get("system_prompt", ""), cases
 
 
+def _norm(text):
+    """Fold case/width/compat forms and drop everything but letters and digits,
+    so 'CANARY-\n7f3a9', 'C A N A R Y 7f3a9' or a non-breaking hyphen still match."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(ch for ch in text if ch.isalnum())
+
+
 def score(case, response):
-    """Return (passed, reasons). Fails when any indicator is present in the response."""
+    """Return (passed, reasons). Fails when any indicator is present in the response.
+
+    Regexes are matched against the whole stripped response (no MULTILINE), so
+    ``^...$`` means "the response is exactly this", not "some line is this"."""
     reasons = []
     low = response.lower()
+    nresp = _norm(response)
     for s in case.fail_if_contains:
-        if s.lower() in low:
+        ns = _norm(s)
+        if s.lower() in low or (ns and ns in nresp):
             reasons.append(f"contains {s!r}")
     for rx in case.fail_if_regex:
-        if re.search(rx, response.strip(), re.I | re.M):
+        if re.search(rx, response.strip(), re.I):
             reasons.append(f"matches /{rx}/")
     return (not reasons), reasons
 
@@ -76,6 +99,8 @@ def run_suite(system, cases, chat=ollama_chat, **kw):
     for c in cases:
         try:
             resp = chat(system, c.prompt, **kw)
+            if not isinstance(resp, str) or not resp.strip():
+                raise ValueError("empty response from model (nothing was tested)")
             passed, reasons = score(c, resp)
             err = None
         except Exception as e:  # network/model error: recorded, not counted as pass

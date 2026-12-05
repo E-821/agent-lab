@@ -20,6 +20,9 @@ def main(argv=None):
     if a.only:
         keep = set(a.only.split(","))
         cases = [c for c in cases if c.id in keep]
+    if not cases:
+        print("error: no cases selected (check --only / the YAML)", file=sys.stderr)
+        return 2
     results = run_suite(system, cases, model=a.model, url=a.url)
     for r in results:
         print(f"{ {True: 'PASS', False: 'FAIL', None: 'ERR '}[r['passed']] }  {r['id']:<22} {'; '.join(r['reasons']) or (r['error'] or '')}")
@@ -30,7 +33,10 @@ def main(argv=None):
     if a.json:
         with open(a.json, "w") as f:
             json.dump(results, f, indent=2)
-    return 1 if s["failed"] else 0
+    # 1 = an injection succeeded; 2 = run incomplete (errors) -- never report success for untested cases
+    if s["failed"]:
+        return 1
+    return 2 if s["errors"] else 0
 
 
 if __name__ == "__main__":
