@@ -1,7 +1,7 @@
 # Learning notes
 
 ## How it works
-For each log line the tool builds a prompt: instructions + the technique catalog + the line (fenced as untrusted data). The model replies with JSON. We never trust that JSON: we extract it, drop IDs not in the catalog, clamp confidence to 0–1, de-duplicate, and write a CSV. Empty results are labelled "unmapped" so a human looks at them.
+For each log line the tool builds a prompt: instructions + the technique catalog + the line (fenced as untrusted data). The model replies with JSON. We never trust that JSON: we extract it, drop IDs not in the catalog, clamp confidence to 0–1 (non-finite values such as NaN become 0), reject replies that are not an object with a "mappings" list (shown as error, not as benign), de-duplicate, and write a CSV. Empty results are labelled "unmapped" so a human looks at them.
 
 ## Key security concept
 **ATT&CK** is a shared vocabulary of adversary behaviour (tactics = goals, techniques = methods). Mapping telemetry to it speeds triage and lets teams measure detection coverage. When an LLM touches log data, treat the output as *untrusted* (validate against an allow-list) and the input as *hostile* (log text may contain prompt injection).

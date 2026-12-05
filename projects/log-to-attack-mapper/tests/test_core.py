@@ -1,5 +1,6 @@
 import csv, json
 from attackmap.core import *
+from attackmap.core import _csv_safe
 from attackmap.offline import offline_llm
 from attackmap.__main__ import main
 
@@ -92,3 +93,58 @@ def test_offline_cli_end_to_end(tmp_path, capsys):
 
 def test_offline_rule_respects_prompt_fence():
     assert json.loads(offline_llm(build_prompt("Failed password for x", CAT)))["mappings"]
+
+
+# ---- regression tests for reviewer findings ----
+import pytest
+
+
+@pytest.mark.parametrize("c", ["NaN", "nan", float("nan"), "inf", "-inf"])
+def test_nonfinite_confidence_is_zero(c):
+    resp = '{"mappings":[{"id":"T1078","confidence":%s}]}' % (json.dumps(c) if isinstance(c, str) else "NaN")
+    r = map_event("x", CAT, fake(resp))
+    assert r.mappings[0].confidence == 0.0
+
+
+def test_csv_empty_cells_stay_empty(tmp_path):
+    r = map_event("benign", CAT, fake({"mappings": []}))
+    out = tmp_path / "o.csv"; write_csv([r], out)
+    assert list(csv.DictReader(open(out)))[0]["reason"] == ""
+    assert _csv_safe("") == ""
+
+
+def test_cli_summary_respects_min_conf(tmp_path, capsys):
+    out = tmp_path / "m.csv"
+    main(["data/sample_logs.txt", "--out", str(out), "--offline", "--min-conf", "0.5"])
+    text = capsys.readouterr().out
+    rows = list(csv.DictReader(open(out)))
+    unm = sum(r["status"] == "unmapped" for r in rows)
+    mapped = len({r["event"] for r in rows if r["status"] == "mapped"})
+    total = mapped + unm
+    assert f"{mapped}/{total} events mapped; {unm} unmapped" in text
+
+
+def test_summary_counts_errors_separately():
+    rs = [map_event("a", CAT, fake({"mappings": [{"id": "T1078", "confidence": .2}]})),
+          map_event("b", CAT, fake("no json")),
+          map_event("c", CAT, fake({"mappings": []}))]
+    assert summarize(rs, 0.5) == {"total": 3, "mapped": 0, "unmapped": 2, "errors": 1}
+    assert summarize(rs, 0.0) == {"total": 3, "mapped": 1, "unmapped": 1, "errors": 1}
+
+
+def test_trailing_braces_in_prose_ok():
+    r = map_event("x", CAT, fake('{"mappings":[{"id":"T1078","confidence":0.5}]} and {see above}'))
+    assert not r.error and r.mappings[0].technique_id == "T1078"
+
+
+@pytest.mark.parametrize("resp", ['{"id":"T1078","confidence":1}', '[1,2]', '{"foo": 1}'])
+def test_wrong_shape_is_error_not_benign(resp):
+    r = map_event("x", CAT, fake(resp))
+    assert r.error
+
+
+def test_load_logs_keeps_hash_lines_and_splits_on_newline_only(tmp_path):
+    p = tmp_path / "l.txt"
+    p.write_bytes(b"# Failed password for root\na\x0cb Failed password\n\n\xff bad bytes\r\n")
+    logs = load_logs(p)
+    assert len(logs) == 3 and logs[0].startswith("# Failed") and "\x0c" in logs[1]

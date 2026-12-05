@@ -1,6 +1,6 @@
 """Core logic: catalog loading, prompt building, LLM call, output validation, CSV."""
 from __future__ import annotations
-import csv, json, os, re, urllib.request
+import csv, json, math, os, re, urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -14,7 +14,10 @@ def load_catalog(path=None) -> dict:
 
 
 def load_logs(path) -> list[str]:
-    return [l.rstrip("\n") for l in Path(path).read_text().splitlines() if l.strip() and not l.startswith("#")]
+    # Split on "\n" only (str.splitlines also splits on \x0c, \x85, \u2028...), keep '#' lines
+    # (attacker-controlled content must not be able to hide an event) and tolerate bad bytes.
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    return [l.rstrip("\r") for l in text.split("\n") if l.strip()]
 
 
 def build_prompt(event: str, catalog: dict) -> str:
@@ -51,11 +54,21 @@ class Result:
 
 def parse_response(text: str, catalog: dict) -> tuple[list[Mapping], list[str]]:
     """Extract JSON from model output; drop IDs not in the catalog; clamp confidence."""
-    m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        raise ValueError("no JSON object in model output")
-    data = json.loads(m.group(0))
-    raw = data.get("mappings", []) if isinstance(data, dict) else []
+    data, dec, err = None, json.JSONDecoder(), None
+    for m in re.finditer(r"\{", text):  # first decodable object; ignores trailing prose/braces
+        try:
+            obj, _ = dec.raw_decode(text, m.start())
+        except json.JSONDecodeError as e:
+            err = err or e
+            continue
+        if isinstance(obj, dict) and "mappings" in obj:
+            data = obj
+            break
+    if data is None:
+        if err:
+            raise err
+        raise ValueError("no JSON object with a 'mappings' key in model output")
+    raw = data["mappings"]
     if not isinstance(raw, list):
         raise ValueError("'mappings' is not a list")
     out, rejected, seen = [], [], set()
@@ -70,7 +83,8 @@ def parse_response(text: str, catalog: dict) -> tuple[list[Mapping], list[str]]:
             continue
         seen.add(tid)
         try:
-            conf = max(0.0, min(1.0, float(r.get("confidence", 0))))
+            conf = float(r.get("confidence", 0))
+            conf = max(0.0, min(1.0, conf)) if math.isfinite(conf) else 0.0
         except (TypeError, ValueError):
             conf = 0.0
         out.append(Mapping(tid, catalog[tid]["name"], round(conf, 2), str(r.get("reason", ""))[:200]))
@@ -98,7 +112,18 @@ def map_event(event: str, catalog: dict, llm=ollama_chat) -> Result:
 
 def _csv_safe(v: str) -> str:
     # Prevent spreadsheet formula injection from attacker-controlled log text.
-    return "'" + v if v[:1] in "=+-@\t\r" else v
+    return "'" + v if v and v[0] in "=+-@\t\r" else v
+
+
+def kept(r: Result, min_conf=0.0) -> list[Mapping]:
+    return [m for m in r.mappings if m.confidence >= min_conf]
+
+
+def summarize(results: list[Result], min_conf=0.0) -> dict:
+    """Counts consistent with what write_csv emits (mapped / unmapped / error rows)."""
+    mapped = sum(1 for r in results if kept(r, min_conf))
+    errors = sum(1 for r in results if not kept(r, min_conf) and r.error)
+    return {"total": len(results), "mapped": mapped, "unmapped": len(results) - mapped - errors, "errors": errors}
 
 
 def write_csv(results: list[Result], path, min_conf=0.0) -> None:
@@ -106,7 +131,7 @@ def write_csv(results: list[Result], path, min_conf=0.0) -> None:
         w = csv.writer(f)
         w.writerow(["event", "technique_id", "technique_name", "confidence", "reason", "status"])
         for r in results:
-            ms = [m for m in r.mappings if m.confidence >= min_conf]
+            ms = kept(r, min_conf)
             if ms:
                 for m in ms:
                     w.writerow([_csv_safe(r.event), m.technique_id, m.name, m.confidence, _csv_safe(m.reason), "mapped"])

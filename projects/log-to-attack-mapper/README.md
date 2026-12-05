@@ -47,7 +47,7 @@ Logs in `data/sample_logs.txt` are synthetic (RFC 5737 documentation IPs).
 [14] UNMAPPED  <- Dec  5 02:32:00 web01 chronyd[611]: Selected source 192.0.2.123
 [15] UNMAPPED  <- Dec  5 02:33:15 web01 sshd[2530]: Received disconnect from 192.0.2.44 
 
-12/15 events mapped; 3 unmapped (review these) -> mapping.csv
+12/15 events mapped; 3 unmapped (review these); 0 errors -> mapping.csv
 ```
 First CSV rows (full file: `data/example_output.csv`):
 ```

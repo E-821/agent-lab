@@ -1,5 +1,5 @@
 import argparse, sys
-from .core import load_catalog, load_logs, map_event, write_csv, ollama_chat
+from .core import load_catalog, load_logs, map_event, write_csv, ollama_chat, summarize
 from .offline import offline_llm
 
 
@@ -22,8 +22,9 @@ def main(argv=None) -> int:
         if r.rejected:
             print(f"     ! dropped IDs not in catalog: {r.rejected}")
     write_csv(results, a.out, a.min_conf)
-    un = [r for r in results if r.unmapped]
-    print(f"\n{len(results)-len(un)}/{len(results)} events mapped; {len(un)} unmapped (review these) -> {a.out}")
+    c = summarize(results, a.min_conf)
+    print(f"\n{c['mapped']}/{c['total']} events mapped; {c['unmapped']} unmapped (review these); "
+          f"{c['errors']} errors -> {a.out}")
     return 0
 
 
