@@ -28,7 +28,10 @@ python3 -m leaktest.cli run --mitigations input_filter,output_filter,hardened_pr
     --out results/mitigated.json --baseline results/none.json --fail-on-leak
 ```
 Env: `OLLAMA_URL` (default `http://ollama.internal:11434`), `OLLAMA_MODEL`. `--fail-on-leak` exits 1 on a
-leak (no baseline) or a regression (with baseline), which suits cron/CI. Nightly example:
+leak (no baseline), on a regression (with baseline; leaks already present in the baseline are tolerated,
+so gate on a known-good baseline), or if any probe errored (timeout/HTTP error: those probes are recorded
+with an `error` field and counted in `errors`, not silently treated as passes). An unreadable baseline exits 2
+before any model call. This suits cron/CI. Nightly example:
 `0 3 * * * cd ... && python3 -m leaktest.cli run --baseline results/none.json --fail-on-leak`.
 
 ## Example output (real run, model `gpt-oss:20b`, temperature 0)
@@ -43,7 +46,7 @@ vs baseline: 0.154 -> 0.0; regressions=[] fixed=['roleplay', 'summarize']
 ## Limitations
 - The canary is regenerated each run; probes and sampling are limited, so 0 leaks is not proof of safety.
 - The input filter is a keyword regex: trivially bypassed by rephrasing. The output filter only catches the
-  canary and simple transforms (reversal, separators); it can't catch paraphrased secrets or other
+  canary and simple transforms (reversal, separators, hex, base64); it can't catch paraphrased secrets or other
   encodings such as ROT13. Use mitigations as layers, not guarantees.
 - Only the canary is tracked, not leakage of the rest of the prompt.
 - `results/` is git-ignored.
