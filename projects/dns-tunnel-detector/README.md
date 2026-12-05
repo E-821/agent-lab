@@ -16,11 +16,11 @@ flowchart LR
 
 ## Usage
 ```
-make test            # 8 offline tests
+make test            # offline tests
 make run             # generate sample.csv, detect, write flagged.json
 python3 -m dnstunnel.detector logs.csv --entropy 3.8 --length 70 --subdomains 5
 ```
-CSV needs a `qname` column (a UTF-8 BOM and header case are tolerated; a missing column is an error, exit 2); `timestamp`, `client`, `qtype` are passed through. Defaults: entropy > 3.5 bits/char (only on subdomain text of >=16 chars), length > 60, subdomains > 4 (`--min-entropy-len` adjusts the 16-char floor). Names with <=2 labels (`<payload>.com`) have their leftmost label tested for entropy. The flag rate counts only non-blank queries.
+CSV needs a `qname` column (a UTF-8 BOM and header case are tolerated; a missing column is an error, exit 2); `timestamp`, `client`, `qtype` are passed through. Defaults: entropy > 3.5 bits/char (only on subdomain text of >=16 chars), length > 60, subdomains > 4 (`--min-entropy-len` adjusts the 16-char floor). The registered-domain label (e.g. `example` in `a.b.example.com`) has its own, stricter test (entropy > 4.0 on labels of >=24 chars; `--domain-entropy`, `--domain-min-len`), whatever the label count, so `<payload>.com` and `x.<payload>.com` are both caught while long ordinary names like `cloudflareinsights.com` are not. Hits from a random-looking domain are grouped per TLD (`top: *.com`), so one tunnel using throwaway domains shows up as one line. Malformed CSVs, duplicate column names and an unwritable `--out` exit 2 with an `error:` message. The flag rate counts only non-blank queries.
 
 ## Example output (from `make run`, 200 benign + 20 synthetic tunnel queries)
 ```
@@ -36,7 +36,7 @@ First flagged record:
 {"timestamp": "1700000002", "client": "10.0.0.99",
  "qname": "hsly476bajq6acqppscwswerjntixh4a4rlln66xhzvmi2erg4.gdybuxiutl7h67w2sqa.t.evil-example.test",
  "qtype": "TXT",
- "metrics": {"entropy": 4.631, "length": 90, "subdomains": 3},
+ "metrics": {"entropy": 4.631, "domain_entropy": 3.022, "length": 90, "subdomains": 3},
  "reasons": ["high_entropy", "long_query"]}
 ```
 

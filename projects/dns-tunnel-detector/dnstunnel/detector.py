@@ -10,6 +10,10 @@ class Thresholds:
     length: int = 60          # total qname length
     subdomains: int = 4       # labels left of the registered domain
     min_entropy_len: int = 16  # skip entropy test on short strings (too noisy)
+    # The registered-domain label (e.g. "cloudflareinsights" in cloudflareinsights.com) gets a
+    # stricter test: real names are often long, but rarely this long AND this random.
+    domain_entropy: float = 4.0
+    domain_min_len: int = 24
 
 
 def shannon(s):
@@ -28,23 +32,31 @@ def split_name(qname):
 
 
 def analyze(qname, th):
+    """Return (metrics, reasons, group_key).
+
+    Two entropy tests: the subdomain text (where tunnels normally put their payload) and,
+    with a stricter bar, the registered-domain label itself (payload as a throwaway domain,
+    e.g. "<payload>.com" or "x.<payload>.com"). The domain test applies whatever the label
+    count, so adding a short subdomain can't move a payload out of view. Flags caused by a
+    random-looking domain are grouped per TLD ("*.com"), not per one-off random name."""
+    labels = [l for l in qname.strip().strip(".").lower().split(".") if l]
     subs, base = split_name(qname)
     sub_str = "".join(subs)
-    if not subs:
-        # Name is <=2 labels (e.g. "<payload>.com"): the leftmost label is attacker-controlled
-        # too, so evaluate it rather than an empty string.
-        labels = [l for l in qname.strip().strip(".").lower().split(".") if l]
-        sub_str = labels[0] if labels else ""
-    m = {"entropy": round(shannon(sub_str), 3), "length": len(qname.strip(".")),
-         "subdomains": len(subs)}
-    reasons = []
-    if len(sub_str) >= th.min_entropy_len and m["entropy"] > th.entropy:
+    dom = labels[-2] if len(labels) >= 2 else (labels[0] if labels else "")
+    m = {"entropy": round(shannon(sub_str or dom), 3), "domain_entropy": round(shannon(dom), 3),
+         "length": len(qname.strip(".")), "subdomains": len(subs)}
+    reasons, key = [], base
+    sub_hit = len(sub_str) >= th.min_entropy_len and shannon(sub_str) > th.entropy
+    dom_hit = len(dom) >= th.domain_min_len and shannon(dom) > th.domain_entropy
+    if sub_hit or dom_hit:
         reasons.append("high_entropy")
+    if dom_hit:
+        key = f"*.{labels[-1]}" if len(labels) >= 2 else "(single-label names)"
     if m["length"] > th.length:
         reasons.append("long_query")
     if m["subdomains"] > th.subdomains:
         reasons.append("many_subdomains")
-    return m, reasons, base
+    return m, reasons, key
 
 
 def detect(rows, th=None):
@@ -68,6 +80,9 @@ def read_csv(path):
         rd = csv.DictReader(f)
         if rd.fieldnames:
             rd.fieldnames = [(n or "").strip().lower() for n in rd.fieldnames]
+            dupes = sorted({n for n in rd.fieldnames if n and rd.fieldnames.count(n) > 1})
+            if dupes:  # e.g. "QName,qname": DictReader would silently keep the last column
+                raise ValueError(f"{path}: duplicate column(s) after normalising case/whitespace: {dupes}")
         if not rd.fieldnames or "qname" not in rd.fieldnames:
             raise ValueError(f"{path}: no 'qname' column found (header: {rd.fieldnames})")
         return list(rd)
@@ -80,7 +95,7 @@ def count_valid(rows):
 def summary_table(total, flagged, per_domain):
     lines = ["metric                value", "-" * 30,
              f"{'queries':<20}  {total}", f"{'flagged':<20}  {len(flagged)}",
-             f"{'flag rate':<20}  {len(flagged) / total:.1%}" if total else "flag rate  n/a"]
+             f"{'flag rate':<20}  {len(flagged) / total:.1%}" if total else f"{'flag rate':<20}  n/a"]
     for d, c in sorted(per_domain.items(), key=lambda x: -x[1])[:5]:
         lines.append(f"top: {d:<15}  {c}")
     return "\n".join(lines)
@@ -95,18 +110,26 @@ def main(argv=None):
     ap.add_argument("--subdomains", type=int, default=d.subdomains)
     ap.add_argument("--min-entropy-len", type=int, default=d.min_entropy_len,
                     help="minimum subdomain text length before the entropy test applies")
+    ap.add_argument("--domain-entropy", type=float, default=d.domain_entropy,
+                    help="entropy bar for the registered-domain label")
+    ap.add_argument("--domain-min-len", type=int, default=d.domain_min_len,
+                    help="minimum registered-domain label length before its entropy test applies")
     a = ap.parse_args(argv)
     try:
         rows = read_csv(a.csv)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, csv.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    flagged, per_domain = detect(rows, Thresholds(a.entropy, a.length, a.subdomains,
-                                                  a.min_entropy_len))
+    flagged, per_domain = detect(rows, Thresholds(a.entropy, a.length, a.subdomains, a.min_entropy_len,
+                                                  a.domain_entropy, a.domain_min_len))
     js = json.dumps(flagged, indent=2)
     if a.out:
-        with open(a.out, "w") as f:
-            f.write(js)
+        try:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(js)
+        except OSError as e:
+            print(f"error: cannot write {a.out}: {e}", file=sys.stderr)
+            return 2
     else:
         print(js)
     print(summary_table(count_valid(rows), flagged, per_domain), file=sys.stderr if not a.out else sys.stdout)

@@ -103,3 +103,52 @@ def test_min_entropy_len_cli(tmp_path):
     assert json.loads(o.read_text()) == []
     main([str(p), "--out", str(o), "--min-entropy-len", "10"])
     assert len(json.loads(o.read_text())) == 1
+
+
+# --- regression tests for the second review ---
+import random, string
+
+
+def _payload(n, seed=1):
+    rnd = random.Random(seed)
+    return "".join(rnd.choice(string.ascii_lowercase + "234567") for _ in range(n))
+
+
+def test_long_ordinary_domains_not_flagged():
+    for n in ("cloudflareinsights.com", "desktop-7f3k2q9xbn", "www.cloudflareinsights.com",
+              "thisisaverylongcompanyname.com", "login.microsoftonline.com"):
+        assert analyze(n, Thresholds())[1] == [], n
+
+
+def test_extra_short_label_does_not_hide_domain_payload():
+    p = _payload(40)
+    assert analyze(f"{p}.com", Thresholds())[1] == ["high_entropy"]
+    assert analyze(f"x.{p}.com", Thresholds())[1] == ["high_entropy"]
+
+
+def test_random_domain_hits_grouped_per_tld():
+    rows = [{"qname": f"{_payload(55, s)}.com"} for s in range(20)]
+    flagged, per_domain = detect(rows)
+    assert len(flagged) == 20 and per_domain == {"*.com": 20}
+
+
+def test_unwritable_out_exits_2(tmp_path):
+    p = tmp_path / "s.csv"; write_csv(p, generate(5, 1))
+    assert main([str(p), "--out", str(tmp_path / "missing" / "o.json")]) == 2
+
+
+def test_malformed_csv_exits_2(tmp_path):
+    p = tmp_path / "big.csv"
+    p.write_text("qname\n" + '"' + "a" * 200000 + '"\n')
+    assert main([str(p)]) == 2
+
+
+def test_duplicate_normalised_headers_rejected(tmp_path):
+    p = tmp_path / "d.csv"; p.write_text("QName,qname\nevil.com,\n")
+    with pytest.raises(ValueError):
+        read_csv(p)
+
+
+def test_flag_rate_na_row_aligned():
+    from dnstunnel.detector import summary_table
+    assert f"{'flag rate':<20}  n/a" in summary_table(0, [], {})
