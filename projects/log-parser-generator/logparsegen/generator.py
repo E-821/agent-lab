@@ -14,10 +14,21 @@ Sample lines:
 
 
 def extract_regex(text: str) -> str:
+    """Pull the regex out of an LLM reply. Fenced block preferred; otherwise a `inline` span or
+    the first non-prose line. Multi-line bodies are kept whole only for verbose (?x) patterns."""
     m = (re.search(r"```regex\s*\n?(.*?)```", text, re.S)
          or re.search(r"```(?:re|python)?\s*\n?(.*?)```", text, re.S))
-    out = (m.group(1) if m else text).strip()
-    return out.splitlines()[0].strip() if out else ""
+    if m:
+        body = m.group(1).strip()
+        if re.match(r"\(\?[a-z]*x[a-z]*\)", body):
+            return body
+        return next((l.strip() for l in body.splitlines() if l.strip()), "")
+    for l in (l.strip() for l in text.splitlines()):
+        if not l or l.endswith(":"):
+            continue
+        i = re.search(r"`([^`]+)`", l)
+        return i.group(1).strip() if i else l
+    return ""
 
 
 def build_prompt(samples, failures=None, previous=None) -> str:

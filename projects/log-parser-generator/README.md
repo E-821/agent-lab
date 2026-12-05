@@ -8,8 +8,10 @@ remaining held-out lines: matches, coverage, fields, slow lines and the lines th
 Detection starts with parsing. New log formats (appliances, custom apps) are blind spots until someone
 writes a parser. An LLM can draft one quickly, but LLM output is untrusted: it can overfit the samples
 or emit a catastrophic-backtracking (ReDoS) pattern that would hang your ingestion pipeline.
-This tool treats the regex as untrusted code: it rejects invalid/empty/nested-quantifier patterns,
-caps line length, counts slow matches and always validates against lines the model never saw.
+This tool treats the regex as untrusted code: it rejects invalid/empty/unbounded-nested-quantifier patterns,
+patterns with no named groups and patterns that match arbitrary text (`.*`), runs every match in a
+child process killed after a per-line timeout (2s), caps line length (over-long lines are reported
+as `skipped`), counts slow matches and always validates against lines the model never saw.
 
 ## Architecture
 ```mermaid
@@ -64,7 +66,11 @@ passing a sample set covering each message type.
 
 ## Limitations
 - One regex per format; multi-message-type logs (like sshd) usually need one pattern per type.
-- The ReDoS check is a heuristic (nested quantifiers), not a proof; run generated patterns
-  under your engine's timeout. Matching is not time-limited per line, only measured.
+- The static ReDoS check is only a heuristic (e.g. `(?:a|a)+$` passes it). The real protection is
+  the per-line timeout in a killable child process: a pathological line is counted as a timeout +
+  failure instead of hanging the tool. Patterns you deploy elsewhere still need your engine's
+  timeout or a linear-time engine (RE2).
+- The match-all check is a probe heuristic; a pattern that is merely very loose can still score
+  high coverage. Read the pattern and the `fields` list, not just the coverage number.
 - Quality depends on the model; output is non-deterministic.
 - Log lines are sent to the configured Ollama server: use only your own/synthetic data.

@@ -14,8 +14,8 @@ and overfitting (a parser that silently drops unmatched events creates a detecti
 
 ## Interview questions
 1. **What is ReDoS and how does this tool mitigate it?** Backtracking engines can take exponential
-   time for ambiguous nested quantifiers. We reject nested quantifiers, cap line length and time
-   matches; production should also use a linear-time engine (RE2) or match timeouts.
+   time for ambiguous nested quantifiers. We reject unbounded nested quantifiers, cap line length and run every
+   match in a child process with a timeout (static checks are bypassable, e.g. `(?:a|a)+$`); production should also use a linear-time engine (RE2) or match timeouts.
 2. **Why a held-out set?** Scoring on the samples the model saw only proves memorisation. Held-out
    coverage estimates how the parser behaves on unseen lines; failing examples show what's missing.
 3. **Why feed failures back to the LLM?** It turns generation into a test-driven loop: concrete

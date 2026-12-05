@@ -12,25 +12,34 @@ def main(argv=None, chat=None):
     ap.add_argument("--offline", action="store_true", help="heuristic baseline, no LLM")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    lines = [l.rstrip("\n") for l in open(a.logfile, errors="replace") if l.strip()]
+    if a.train < 1:
+        ap.error("--train must be >= 1")
+    if a.rounds < 1:
+        ap.error("--rounds must be >= 1")
+    try:
+        with open(a.logfile, errors="replace") as fh:
+            lines = [l.rstrip("\n") for l in fh if l.strip()]
+    except OSError as e:
+        sys.exit(f"cannot read {a.logfile}: {e.strerror or e}")
     train, held = lines[:a.train], lines[a.train:]
     if not held:
         sys.exit("need held-out lines beyond --train")
-    if a.offline:
-        pat, rounds = generator.baseline_regex(train), 0
-    else:
-        try:
+    try:
+        if a.offline:
+            pat, rounds = generator.baseline_regex(train), 0
+        else:
             pat, _, rounds = generator.generate(train, chat=chat, max_rounds=a.rounds)
-        except (RuntimeError, OSError) as e:
-            sys.exit(f"generation failed: {e}")
-    rep = evaluate(pat, held)
+        rep = evaluate(pat, held)
+    except (RuntimeError, OSError, ValueError) as e:
+        sys.exit(f"generation failed: {e}")
     if a.json:
         print(json.dumps({"pattern": pat, "rounds": rounds, "heldout": rep.total,
                           "matched": rep.matched, "coverage": rep.coverage,
-                          "fields": rep.fields, "failures": rep.failures}, indent=2))
+                          "fields": rep.fields, "slow": rep.slow, "timeouts": rep.timeouts,
+                          "skipped": rep.skipped, "failures": rep.failures}, indent=2))
     else:
         print(f"pattern : {pat}\nrounds  : {rounds}\nfields  : {', '.join(rep.fields)}")
-        print(f"held-out: {rep.matched}/{rep.total} matched ({rep.coverage:.0%}), slow={rep.slow}")
+        print(f"held-out: {rep.matched}/{rep.total} matched ({rep.coverage:.0%}), slow={rep.slow}, timeouts={rep.timeouts}, skipped(too long)={rep.skipped}")
         for f in rep.failures[:10]:
             print(f"  FAIL: {f}")
     return 0 if rep.coverage >= 0.95 else 1

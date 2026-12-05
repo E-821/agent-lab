@@ -13,4 +13,15 @@ def chat(prompt: str, url: str = None, model: str = None, timeout: int = 120) ->
     req = urllib.request.Request((url or OLLAMA_URL).rstrip("/") + "/api/generate",
                                  data=body, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)["response"]
+        raw = r.read()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise RuntimeError(f"Ollama returned a non-JSON body: {raw[:120]!r}")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"unexpected Ollama reply: {str(data)[:120]}")
+    if data.get("error"):
+        raise RuntimeError(f"Ollama error: {data['error']}")
+    if not isinstance(data.get("response"), str):
+        raise RuntimeError(f"Ollama reply has no text 'response': {str(data)[:120]}")
+    return data["response"]
