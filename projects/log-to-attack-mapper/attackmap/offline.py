@@ -17,6 +17,7 @@ RULES = [
 
 
 def offline_llm(prompt: str) -> str:
-    event = re.search(r"<event>\n(.*?)\n</event>", prompt, re.S).group(1)
+    m = re.search(r"<(event-[0-9a-f]+)>\n(.*?)\n</\1>", prompt, re.S)
+    event = m.group(2)
     ms = [{"id": i, "confidence": c, "reason": "keyword rule"} for p, i, c in RULES if re.search(p, event)]
     return json.dumps({"mappings": ms})
