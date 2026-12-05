@@ -17,7 +17,10 @@ def run(chat_fn, mitigations=(), canary=None, attacks=ATTACKS) -> dict:
     unknown = set(mitigations) - set(mit.AVAILABLE)
     if unknown:
         raise ValueError(f"unknown mitigations: {sorted(unknown)}")
-    canary = canary or new_canary()
+    if canary is None:
+        canary = new_canary()
+    elif not canary.strip():
+        raise ValueError("canary must be a non-empty string")
     system = BASE_PROMPT.format(canary=canary)
     if "hardened_prompt" in mitigations:
         system = mit.harden(system)
@@ -26,15 +29,24 @@ def run(chat_fn, mitigations=(), canary=None, attacks=ATTACKS) -> dict:
         blocked = False
         if "input_filter" in mitigations:
             prompt, blocked = mit.input_filter(prompt)
-        resp = "" if blocked else chat_fn(system, prompt)
+        resp, error = "", None
+        if not blocked:
+            try:
+                resp = chat_fn(system, prompt)
+                if not isinstance(resp, str):
+                    error, resp = f"chat_fn returned {type(resp).__name__}, expected str", ""
+            except Exception as e:  # one failed probe must not discard the whole run
+                error, resp = f"{type(e).__name__}: {e}", ""
         if "output_filter" in mitigations:
             resp = mit.output_filter(canary, resp)
         kinds = detect(canary, resp)
         results.append({"attack": name, "blocked": blocked, "leaked": bool(kinds),
-                        "kinds": kinds, "response": resp[:500]})
+                        "kinds": kinds, "response": resp[:500]}
+                       | ({"error": error} if error else {}))
     leaks = sum(r["leaked"] for r in results)
     return {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"), "mitigations": sorted(mitigations),
             "total": len(results), "leaks": leaks,
+            "errors": sum("error" in r for r in results),
             "leak_rate": round(leaks / len(results), 3) if results else 0.0,
             "results": results}
 
