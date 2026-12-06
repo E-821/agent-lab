@@ -1,0 +1,2 @@
+pytest
+# optional: matplotlib (for --plot)
