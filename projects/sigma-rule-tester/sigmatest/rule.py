@@ -40,8 +40,12 @@ def _parse_selection(name, body):
         return [[Matcher("*", "contains", [str(v) for v in body])]]
     else:
         raise RuleError(f"selection {name!r} must be a map or list")
+    if not alts:
+        raise RuleError(f"selection {name!r} is empty")
     out = []
     for alt in alts:
+        if not alt:
+            raise RuleError(f"selection {name!r} contains an empty map (would match every event)")
         ms = []
         for key, val in alt.items():
             fld, *mods = str(key).split("|")
