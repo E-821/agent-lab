@@ -1,0 +1,10 @@
+Dec  1 10:00:01 web01 sshd[811]: Failed password for root from 10.0.0.5 port 4022 ssh2
+Dec  1 10:00:03 web01 sshd[811]: Failed password for admin from 10.0.0.5 port 4023 ssh2
+Dec  1 10:00:09 web01 sshd[812]: Accepted password for alice from 192.168.1.20 port 5521 ssh2
+Dec  1 10:01:11 web01 sshd[815]: Failed password for invalid user bob from 172.16.0.9 port 6000 ssh2
+Dec  1 10:02:15 web01 sshd[820]: Accepted publickey for carol from 192.168.1.21 port 5530 ssh2
+Dec  1 10:02:40 web01 sshd[822]: Failed password for dave from 10.0.0.7 port 4100 ssh2
+Dec  1 10:03:02 web01 sshd[825]: Failed password for invalid user test from 10.0.0.8 port 4200 ssh2
+Dec  1 10:03:30 web01 sshd[826]: Accepted publickey for erin from 192.168.1.22 port 5540 ssh2
+Dec  1 10:04:00 web01 sshd[830]: Connection closed by 10.0.0.5 port 4022 [preauth]
+Dec  1 10:04:10 web01 sshd[831]: Received disconnect from 10.0.0.5 port 4023:11: Bye Bye
