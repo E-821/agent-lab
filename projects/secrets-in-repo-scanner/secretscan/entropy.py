@@ -18,8 +18,6 @@ def high_entropy_tokens(line: str, b64_limit=4.5, hex_limit=3.0):
     """Yield (token, entropy) for long tokens whose entropy exceeds the charset-specific limit."""
     for m in TOKEN.finditer(line):
         tok = m.group(0)
-        if "/" in tok and tok.count("/") > 2:  # looks like a path
-            continue
         h = shannon(tok)
         limit = hex_limit if set(tok) <= HEX else b64_limit
         if set(tok) <= HEX and len(tok) < 32:
