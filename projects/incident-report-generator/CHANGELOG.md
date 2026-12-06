@@ -1,4 +1,10 @@
 # Changelog
+## 0.1.2 — second review fixes
+- fix: over the 400-line prompt cap, every line with an indicator is still sent to the model (attacks late in a log were invisible to it)
+- fix: offline impact/root cause are worded by evidence (attempt vs. proven DB execution vs. probing) instead of always claiming execution
+- fix: syslog-style lines get a real source name (`web01 mysqld`, not `Dec  5 02`)
+- fix: clearer error for a wrongly typed `remediation`
+
 ## 0.1.0 — 2026-12-05
 - Initial release: fact extraction, LLM narrative with validation + offline fallback, escaped markdown renderer, reference comparison, tests.
 

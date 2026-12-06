@@ -78,3 +78,40 @@ def test_cli(tmp_path, capsys):
     assert main([str(tmp_path / "nope")]) == 2
     (tmp_path / "e").write_text("")
     assert main([str(tmp_path / "e")]) == 2
+
+
+
+# ---- regression tests for the second review ----
+from increport import core as _c
+
+_OK = '10.0.0.2 - - [05/Dec/2026:02:00:00 +0000] "GET /index.html HTTP/1.1" 200 10 "-" "Mozilla"'
+_BAD = '10.0.0.9 - - [05/Dec/2026:02:10:00 +0000] "GET /dvwa/sqli?id=1%27+UNION+SELECT+1,2 HTTP/1.1" 200 10 "-" "x"'
+
+
+def test_attack_lines_past_the_cap_reach_the_model():
+    lines = [_OK] * 450 + [_BAD]
+    p = _c.build_prompt(lines, _c.extract_facts(lines), nonce="n")
+    assert _BAD in p and "of 451 log lines shown" in p and p.count(_OK) == _c.MAX_LINES - 1
+
+
+def test_impact_is_worded_by_evidence():
+    probe = _c.extract_facts(['10.0.0.9 - - [05/Dec/2026:02:10:00 +0000] "GET /../../etc/passwd HTTP/1.1" 404 1 "-" "nikto"'])
+    assert "no evidence of successful exploitation" in _c.offline_narrative(probe)["impact"]
+    attempt = _c.extract_facts([_BAD])
+    n = _c.offline_narrative(attempt)
+    assert "do not show whether they succeeded" in n["impact"] and n["root_cause"].startswith("Not confirmed")
+    proven = _c.extract_facts([_BAD, "dvwa app[12]: query executed: SELECT * FROM users WHERE id='1' UNION SELECT 1"])
+    assert "reached the database" in _c.offline_narrative(proven)["impact"]
+
+
+def test_syslog_source_names():
+    f = _c.extract_facts(["Dec  5 02:11:03 web01 mysqld[812]: ERROR 1064 (42000): You have an error in your SQL syntax",
+                          "dvwa mysql[88]: [Warning] ERROR 1064 (42000): SQL syntax"])
+    assert f.hosts == ["service: web01 mysqld", "service: dvwa mysql"]
+
+
+def test_wrong_remediation_type_message():
+    import json, pytest
+    with pytest.raises(ValueError, match="list of strings"):
+        _c.parse_response(json.dumps({"severity": "high", "executive_summary": "s", "root_cause": "r",
+                                      "impact": "i", "remediation": 5}))
