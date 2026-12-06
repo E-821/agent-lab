@@ -1,0 +1,6 @@
+[
+ {"container":"juice-shop","stream":"stdout","log":"GET /rest/products/search?q=' OR 1=1-- 200"},
+ {"container":"juice-shop","stream":"stdout","log":"GET /rest/products/search?q=apple 200"},
+ {"container":"nginx","stream":"stderr","log":"open() \"/etc/passwd\" failed"},
+ {"container":"app","stream":"stdout","log":"started in privileged mode","HostConfig":{"Privileged":true}}
+]

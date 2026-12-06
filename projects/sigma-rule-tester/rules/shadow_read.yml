@@ -1,0 +1,9 @@
+title: Read of /etc/shadow
+id: lab-0005
+level: high
+detection:
+  sel:
+    message|contains: '/etc/shadow'
+  filter:
+    program: cron
+  condition: sel and not filter

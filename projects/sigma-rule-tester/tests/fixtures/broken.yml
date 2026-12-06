@@ -1,0 +1,5 @@
+title: Broken rule
+detection:
+  sel:
+    a: 1
+  condition: sel and missing

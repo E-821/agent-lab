@@ -1,0 +1,8 @@
+title: SSH failed login for root
+id: lab-0004
+level: medium
+detection:
+  sel:
+    program: sshd
+    message|re: 'Failed password for (invalid user )?root'
+  condition: sel

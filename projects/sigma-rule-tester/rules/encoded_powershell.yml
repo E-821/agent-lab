@@ -1,0 +1,7 @@
+title: Encoded hidden PowerShell
+id: lab-0003
+level: high
+detection:
+  enc:
+    ScriptBlockText|contains|all: ['-enc', 'hidden']
+  condition: enc
