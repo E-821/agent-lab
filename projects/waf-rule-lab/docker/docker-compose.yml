@@ -1,0 +1,11 @@
+# Run from this directory after `cp ../rules/mini-waf.conf .` (make docker-prep does this).
+# Join the same network as the lab's dvwa container: set LAB_NETWORK.
+services:
+  waf:
+    build: .
+    ports: ["127.0.0.1:8080:80"]
+    networks: [lab]
+networks:
+  lab:
+    external: true
+    name: ${LAB_NETWORK:-lab}
