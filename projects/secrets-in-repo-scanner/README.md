@@ -13,7 +13,7 @@ Leaked credentials in git history are a top breach cause. Catching them locally,
 ## Architecture
 ```mermaid
 flowchart LR
-  A[repo dir] --> B[file walker: skip .git, binaries, big files]
+  A[repo dir] --> B[file walker: skip .git/vendor dirs, report every skip]
   B --> C[line scanner]
   R[built-in rules] --> C
   G[gitleaks.toml rules] --> C
@@ -41,4 +41,13 @@ Suppress a line with `secretscan:ignore`. Exit code is 1 when findings exist (CI
 ```
 
 ## Limitations
-Scans the working tree only, not git history (use Gitleaks for that). Gitleaks rules using Go-only regex syntax are skipped. Entropy heuristics produce false positives (hashes, IDs); tune with `--min-severity`.
+- Scans the working tree only, not git history (use Gitleaks for that).
+- **What is not scanned is reported** on stderr (`note: skipped N path(s) NOT scanned`): `.git`, `node_modules`, venvs, caches,
+  binary extensions (`.png`, `.zip`, ...), symlinks, files over 50 MB. `build/`, `dist/` and `*.lock` *are* scanned.
+- Files containing NUL bytes are not skipped: UTF-16/32 text is decoded, other binary data is scanned as extracted printable
+  strings (pattern rules only, no entropy). Very long lines are scanned in overlapping 2000-char windows.
+- Entropy needs tokens of ~23+ chars to reach the 4.5 threshold; shorter random tokens are only caught by pattern rules.
+- Gitleaks import is a subset: only `regex`/`keywords` are used (allowlists and entropy fields are ignored, severity is forced
+  to high). Rules using Go-only regex syntax are not loaded; the CLI prints a warning listing their ids.
+- Exit codes: 0 clean, 1 findings, 2 usage/config error (bad path, unreadable/invalid gitleaks.toml).
+- Entropy heuristics produce false positives (hashes, IDs); tune with `--min-severity`.

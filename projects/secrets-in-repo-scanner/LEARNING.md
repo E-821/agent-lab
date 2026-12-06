@@ -13,4 +13,4 @@ and a pre-commit/CI gate.
 ## Interview questions
 1. **Why combine regexes with entropy?** Regexes are precise for known formats but miss custom secrets; entropy catches unknown random strings but yields false positives. Together they balance precision and recall.
 2. **A key was committed and then deleted. Are you safe?** No. It remains in history and clones. Rotate/revoke it first, then optionally rewrite history.
-3. **How do you reduce false positives?** Keyword pre-filters, placeholder allowlists, charset-specific entropy thresholds, inline ignore markers, skipping binaries/vendor dirs, and reviewing by severity.
+3. **How do you reduce false positives?** Keyword pre-filters, placeholder allowlists, charset-specific entropy thresholds, inline ignore markers, skipping vendor dirs (but always reporting what was skipped, since a silent skip is an attacker's bypass), and reviewing by severity.
