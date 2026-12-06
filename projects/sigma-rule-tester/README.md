@@ -17,7 +17,9 @@ flowchart LR
 - Selections as maps (AND) or lists of maps (OR); keyword lists
 - Modifiers: `contains`, `startswith`, `endswith`, `re`, `all`; `*`/`?` wildcards in equals
 - Conditions: `and`, `or`, `not`, parentheses, `1 of sel_*`, `all of them`
-- Case-insensitive field names and values, dotted paths for nested fields
+- Case-insensitive field names and values, dotted paths for nested fields (flat keys like `"a.b"` also work)
+- List-valued event fields match if any element matches; keyword lists search event values only (not key names)
+- Empty selections are rejected at load time; malformed log files/lines are reported as errors (exit code 1) without aborting the run
 - Not supported: `near`/aggregation (`count`, `timeframe`), field mappings/pipelines, `base64`, `cidr`. Unsupported modifiers raise a load error instead of silently never matching.
 
 ## Usage
