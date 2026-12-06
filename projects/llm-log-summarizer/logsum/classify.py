@@ -10,9 +10,9 @@ _LEVEL_MAP = {l.lower(): l for l in LEVELS}
 # (regex, severity) - first highest match wins
 RULES = [
     (r"segfault|kernel panic|ransom|rootkit|/etc/shadow.*(read|opened)|reverse shell", "Critical"),
-    (r"(accepted|session opened).*root.*from (?!10\.|192\.168\.)|new user.*uid=0|useradd.*-o -u 0|sudo:.*COMMAND=/bin/(ba)?sh", "Critical"),
-    (r"failed password.*(root|admin)|(\d{2,}) failed|brute|invalid user|possible break-in|sql injection|ufw block.*dpt:(22|3389)", "High"),
-    (r"authentication failure|failed password|denied|refused|sudo:.*incorrect password", "Medium"),
+    (r"(accepted|session opened).*root.*from (?!10\.|192\.168\.)|new user.*uid=0|useradd.*-o -u 0|COMMAND=/bin/(ba)?sh", "Critical"),
+    (r"failed password.*(root|admin)|(\d{2,}) failed|brute|invalid user|possible break-in|sql injection|ufw block.*dpt[:=](22|3389)", "High"),
+    (r"authentication failure|failed password|denied|refused|incorrect password", "Medium"),
     (r"warning|timeout|retry|deprecated|disk.*(8\d|9\d)%|oom|out of memory", "Low"),
 ]
 
@@ -79,6 +79,8 @@ def parse_llm_response(text, events):
         if sev is None or ev is None:
             continue
         quote = str(it.get("evidence", "")).strip()
+        if quote == ev.raw.strip():
+            quote = evidence_for(ev)  # drop the syslog header, keep the message
         if not quote or quote not in ev.raw:
             quote = evidence_for(ev)  # hallucinated evidence -> replace with real text
         out[eid] = (sev, quote[:200])

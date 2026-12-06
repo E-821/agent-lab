@@ -79,3 +79,15 @@ def test_cli_offline(tmp_path):
     out = tmp_path / "o.md"
     main([str(f), "--offline", "--out", str(out)])
     assert "## High (1)" in out.read_text()
+
+
+def test_regression_sudo_shell_and_ufw_rdp():
+    assert rule_classify("root : TTY=pts/0 ; COMMAND=/bin/bash") == "Critical"
+    assert rule_classify("alice : 1 incorrect password attempt") == "Medium"
+    assert rule_classify("ufw block IN=eth0 SRC=1.2.3.4 DPT=3389") == "High"
+
+
+def test_full_raw_line_evidence_is_trimmed_to_message():
+    ev = events()
+    resp = json.dumps({"events": [{"id": 1, "severity": "High", "evidence": ev[0].raw}]})
+    assert classify(ev, llm=lambda p: resp)[0][2] == ev[0].message
