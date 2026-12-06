@@ -147,3 +147,34 @@ def test_separator_only_fixed_version_means_no_fix():
 
 def test_results_null_is_empty_report():
     assert prioritize({"Results": None}, {}) == []
+
+
+
+# ---- regression tests for the second review ----
+from prioritizer.core import prioritize as _prio, load_report as _load
+
+
+def _v(i, p="openssl", path=None):
+    return {"VulnerabilityID": i, "PkgName": p, "InstalledVersion": "1", "Severity": "HIGH",
+            **({"PkgPath": path} if path else {})}
+
+
+def test_os_packages_get_base_image_advice_for_all_distros():
+    doc = {"Results": [{"Target": "a", "Class": "os-pkgs", "Type": t, "Vulnerabilities": [_v(f"CVE-{t}")]}
+                       for t in ("amazon", "oracle", "rocky", "wolfi")]
+                      + [{"Target": "b", "Type": "suse linux enterprise server", "Vulnerabilities": [_v("CVE-s")]}]}
+    assert all("base image" in f.remediation for f in _prio(doc, {}))
+    lang = {"Results": [{"Target": "j", "Class": "lang-pkgs", "Type": "jar", "Vulnerabilities": [_v("CVE-j", "log4j")]}]}
+    assert "remove or replace log4j" in _prio(lang, {})[0].remediation
+
+
+def test_same_library_at_two_paths_and_id_less_entries_are_kept():
+    doc = {"Results": [{"Target": "J", "Class": "lang-pkgs", "Type": "jar", "Vulnerabilities": [
+        _v("CVE-3", "log4j", "a.jar"), _v("CVE-3", "log4j", "b.jar"), _v("CVE-3", "log4j", "a.jar"),
+        _v("", "x"), _v("", "x")]}]}
+    assert len(_prio(doc, {})) == 4
+
+
+def test_report_with_bom_loads(tmp_path):
+    p = tmp_path / "r.json"; p.write_bytes(b"\xef\xbb\xbf" + b'{"Results": []}')
+    assert _load(p) == {"Results": []}

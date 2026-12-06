@@ -13,7 +13,7 @@ def main(argv=None):
     ap.add_argument("--format", choices=["table", "json", "csv"], default="table")
     ap.add_argument("--min-severity", choices=SEV_ORDER, default="UNKNOWN")
     ap.add_argument("--top", type=int, default=0, help="only show top N")
-    ap.add_argument("--fail-above", type=float, default=None, help="exit 1 if any score exceeds this (CI gate)")
+    ap.add_argument("--fail-above", type=float, default=None, help="exit 1 if any score exceeds this (CI gate); checks ALL findings, not only those shown")
     a = ap.parse_args(argv)
     try:
         findings = prioritize(load_report(a.report), load_epss(a.epss))

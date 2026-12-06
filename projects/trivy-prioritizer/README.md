@@ -44,3 +44,5 @@ Note the HIGH with 42% EPSS outranks the CRITICAL with 0.1%.
 
 ## Limitations
 Weights are heuristic, not calibrated. Snapshot freshness is the user's job. No reachability analysis (a vulnerable package may be unused), and VEX statements are not read.
+
+`--fail-above` gates on **all** findings, regardless of `--min-severity`/`--top` (those only change what is displayed). OS packages are recognised from Trivy's `Class: os-pkgs` (or the OS type for older reports) and get rebuild-the-base-image advice. The same library at several paths (e.g. two jars) is listed once per path; reports with a UTF-8 BOM load fine.

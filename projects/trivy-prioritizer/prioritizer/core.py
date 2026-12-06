@@ -24,6 +24,8 @@ class Finding:
     target: str
     pkg_type: str
     title: str = ""
+    os_pkg: bool = False   # Trivy Class "os-pkgs": fixed by the distro / base image
+    pkg_path: str = ""     # e.g. which jar; the same library can be vulnerable at several paths
     score: float = 0.0
     remediation: str = ""
     epss_known: bool = False
@@ -82,6 +84,19 @@ def _text(v, key, default=""):
     return str(x)
 
 
+# Fallback when a report has no "Class" field (older Trivy): known OS package types
+OS_TYPES = {"alpine", "amazon", "cbl-mariner", "azurelinux", "centos", "chainguard", "debian", "oracle",
+            "photon", "redhat", "rocky", "alma", "suse linux enterprise server", "opensuse", "opensuse.leap",
+            "opensuse.tumbleweed", "ubuntu", "wolfi", "bottlerocket", "echo", "minimos"}
+
+
+def _is_os(res):
+    cls = res.get("Class")
+    if isinstance(cls, str) and cls:
+        return cls == "os-pkgs"
+    return _text(res, "Type").lower() in OS_TYPES
+
+
 def parse_trivy(doc):
     """Yield Findings from a Trivy report dict (schema v2). Raises ValueError if shape is wrong."""
     if not isinstance(doc, dict) or not isinstance(doc.get("Results") or [], list):
@@ -107,6 +122,8 @@ def parse_trivy(doc):
                 target=_text(res, "Target"),
                 pkg_type=_text(res, "Type"),
                 title=_text(v, "Title"),
+                os_pkg=_is_os(res),
+                pkg_path=_text(v, "PkgPath"),
             )
 
 
@@ -130,10 +147,10 @@ def best_fix(fixed):
 def remediation(f):
     ver = best_fix(f.fixed)
     if ver:
-        if f.pkg_type in ("debian", "ubuntu", "alpine", "redhat", "centos", "amazon", "rocky", "alma"):
+        if f.os_pkg:
             return f"Rebuild image from an updated base / upgrade OS package {f.package} to {ver}"
         return f"Upgrade {f.package} from {f.installed} to >= {ver} and rebuild the image"
-    if f.pkg_type in ("debian", "ubuntu", "alpine", "redhat", "centos"):
+    if f.os_pkg:
         return f"No fix published: rebuild on a newer base image, or remove {f.package} if unused (e.g. distroless/slim)"
     return f"No fix published: remove or replace {f.package}, or add a compensating control and re-scan later"
 
@@ -141,8 +158,8 @@ def remediation(f):
 def prioritize(doc, epss):
     findings, seen = [], set()
     for f in parse_trivy(doc):
-        key = (f.cve, f.package, f.installed, f.target)
-        if key in seen:
+        key = (f.cve, f.package, f.installed, f.target, f.pkg_path)
+        if f.cve and key in seen:  # entries without an ID are never merged
             continue
         seen.add(key)
         if f.cve in epss:
@@ -156,5 +173,5 @@ def prioritize(doc, epss):
 
 
 def load_report(path):
-    with open(path, encoding="utf-8") as fh:
+    with open(path, encoding="utf-8-sig") as fh:  # tolerate a BOM (Windows/PowerShell redirects)
         return json.load(fh)

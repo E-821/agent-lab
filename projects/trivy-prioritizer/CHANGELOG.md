@@ -1,4 +1,9 @@
 # Changelog
+## 0.1.2 — second review fixes
+- fix: OS packages recognised via Trivy `Class: os-pkgs` (or a complete OS type list): Amazon/Rocky/Alma/Oracle/SUSE/Wolfi no longer get language-package advice
+- fix: the same library at several paths is kept once per path; findings without an ID are never merged
+- fix: reports with a UTF-8 BOM load; docs: `--fail-above` gates on all findings
+
 ## 0.1.0 - 2026-12-05
 - Initial release: Trivy parsing, EPSS enrichment, scoring, remediation hints, table/json/csv, CI gate.
 
