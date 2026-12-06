@@ -16,8 +16,8 @@ Sample lines:
 def extract_regex(text: str) -> str:
     """Pull the regex out of an LLM reply. Fenced block preferred; otherwise a `inline` span or
     the first non-prose line. Multi-line bodies are kept whole only for verbose (?x) patterns."""
-    m = (re.search(r"```regex\s*\n?(.*?)```", text, re.S)
-         or re.search(r"```(?:re|python)?\s*\n?(.*?)```", text, re.S))
+    # any info string (regex, re, py, text, regexp...) is skipped, never returned as the regex
+    m = re.search(r"```[\w+-]*[ \t]*\n(.*?)```", text, re.S) or re.search(r"```(.*?)```", text, re.S)
     if m:
         body = m.group(1).strip()
         if re.match(r"\(\?[a-z]*x[a-z]*\)", body):
@@ -48,7 +48,7 @@ def generate(samples, chat=None, max_rounds: int = 3):
         pat = extract_regex(chat(build_prompt(samples, fails, prev)))
         try:
             rep = evaluate(pat, samples)
-        except ValueError as e:
+        except (ValueError, RuntimeError) as e:  # rejected regex or crashed worker: feed back, next round
             prev, fails = pat, [f"(regex rejected: {e})"]
             continue
         if best is None or rep.coverage > best[1].coverage:
@@ -74,7 +74,7 @@ _TOKENS = [
 def baseline_regex(samples) -> str:
     """Whitespace-token regex: tokens with identical text everywhere stay literal,
     others become a class; final column group absorbs the rest of the line."""
-    rows = [s.split(" ") for s in samples]
+    rows = [s.split() for s in samples]  # any whitespace run: "Dec  9" and "Dec 10" align
     n = min(len(r) for r in rows)
     parts = []
     for i in range(n):
@@ -87,4 +87,4 @@ def baseline_regex(samples) -> str:
             parts.append(rf"(?P<num{i}>\d+)")
         else:
             parts.append(rf"(?P<f{i}>\S+)")
-    return " ".join(parts) + r"(?: (?P<rest>.*))?"
+    return r"\s+".join(parts) + r"(?:\s+(?P<rest>.*))?"

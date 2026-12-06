@@ -41,7 +41,7 @@ LLM (`gpt-oss 20b`):
 pattern : (?P<timestamp>\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+(?P<host>\S+)\s+(?P<service>\S+)\[(?P<pid>\d+)\]:\s+(?P<action>\w+)\s+password\s+for\s+(?:invalid\s+user\s+)?(?P<user>\S+)\s+from\s+(?P<ip>\d{1,3}(?:\.\d{1,3}){3})\s+port\s+(?P<port>\d+)\s+ssh2
 rounds  : 2
 fields  : timestamp, host, service, pid, action, user, ip, port
-held-out: 2/6 matched (33%), slow=0
+held-out: 2/6 matched (33%), slow=0, timeouts=0, skipped(too long)=0
   FAIL: Dec  1 10:02:15 web01 sshd[820]: Accepted publickey for carol from 192.168.1.21 port 5530 ssh2
   FAIL: Dec  1 10:03:30 web01 sshd[826]: Accepted publickey for erin from 192.168.1.22 port 5540 ssh2
   FAIL: Dec  1 10:04:00 web01 sshd[830]: Connection closed by 10.0.0.5 port 4022 [preauth]
@@ -52,7 +52,7 @@ Heuristic baseline (`--offline`):
 pattern : Dec  (?P<num2>\d+) (?P<f3>\S+) (?P<f4>\S+) (?P<f5>\S+) (?P<f6>\S+) password for (?P<f9>\S+) (?P<f10>\S+) (?P<f11>\S+) (?P<f12>\S+) (?P<f13>\S+) (?P<f14>\S+)(?: (?P<rest>.*))?
 rounds  : 0
 fields  : num2, f3, f4, f5, f6, f9, f10, f11, f12, f13, f14, rest
-held-out: 2/6 matched (33%), slow=0
+held-out: 2/6 matched (33%), slow=0, timeouts=0, skipped(too long)=0
   FAIL: Dec  1 10:02:15 web01 sshd[820]: Accepted publickey for carol from 192.168.1.21 port 5530 ssh2
   FAIL: Dec  1 10:03:30 web01 sshd[826]: Accepted publickey for erin from 192.168.1.22 port 5540 ssh2
   FAIL: Dec  1 10:04:00 web01 sshd[830]: Connection closed by 10.0.0.5 port 4022 [preauth]
@@ -74,3 +74,5 @@ passing a sample set covering each message type.
   high coverage. Read the pattern and the `fields` list, not just the coverage number.
 - Quality depends on the model; output is non-deterministic.
 - Log lines are sent to the configured Ollama server: use only your own/synthetic data.
+
+**Safety checks on the generated regex:** the parsed pattern is rejected if an unbounded repeat contains another unbounded repeat or an alternation (ReDoS), if it matches most junk probe strings (catch-alls like `.+`), or if a probe match is slow; all matching (probes included) runs in a child process with a per-line timeout, and after 3 timeouts the remaining lines count as failures. CRLF logs are supported; Ollama error messages (e.g. model not found) are shown as-is.

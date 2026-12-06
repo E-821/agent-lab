@@ -18,7 +18,7 @@ def main(argv=None, chat=None):
         ap.error("--rounds must be >= 1")
     try:
         with open(a.logfile, errors="replace") as fh:
-            lines = [l.rstrip("\n") for l in fh if l.strip()]
+            lines = [l.rstrip("\r\n") for l in fh if l.strip()]  # CRLF logs too
     except OSError as e:
         sys.exit(f"cannot read {a.logfile}: {e.strerror or e}")
     train, held = lines[:a.train], lines[a.train:]

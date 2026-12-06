@@ -1,5 +1,5 @@
 """Minimal Ollama client (stdlib only). Tests mock `chat`."""
-import json, os, urllib.request
+import json, os, urllib.error, urllib.request
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://ollama.internal:11434")
 MODEL = os.environ.get("OLLAMA_MODEL", "llama3")
@@ -12,8 +12,16 @@ def chat(prompt: str, url: str = None, model: str = None, timeout: int = 120) ->
                        "options": {"temperature": 0.2, "num_predict": 4096}}).encode()
     req = urllib.request.Request((url or OLLAMA_URL).rstrip("/") + "/api/generate",
                                  data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        raw = r.read()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:  # Ollama reports errors (e.g. model not found) as 4xx/5xx + JSON
+        body = e.read()
+        try:
+            msg = json.loads(body).get("error") or body[:200].decode("utf-8", "replace")
+        except (ValueError, AttributeError):
+            msg = body[:200].decode("utf-8", "replace")
+        raise RuntimeError(f"Ollama error (HTTP {e.code}): {msg}") from e
     try:
         data = json.loads(raw)
     except ValueError:
