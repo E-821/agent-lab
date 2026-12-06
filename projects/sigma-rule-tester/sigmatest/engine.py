@@ -1,33 +1,91 @@
 """Evaluate rules against JSON events."""
-import fnmatch
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from .rule import load_rule_file, RuleError
 
 
+_MISSING = object()
+
+
+def _resolve(cur, parts):
+    """Walk `parts` through nested dicts. At each level try the longest-first
+    join of remaining parts as a literal key, so flat keys such as "a.b"
+    (ECS/flattened logs) and mixed layouts both resolve."""
+    if not parts:
+        return cur
+    if not isinstance(cur, dict):
+        return _MISSING
+    lower = {}
+    for k in cur:
+        lower.setdefault(str(k).lower(), k)
+    for i in range(len(parts), 0, -1):
+        key = ".".join(parts[:i])
+        real = key if key in cur else lower.get(key.lower(), _MISSING)
+        if real is _MISSING:
+            continue
+        found = _resolve(cur[real], parts[i:])
+        if found is not _MISSING:
+            return found
+    return _MISSING
+
+
 def _get(event, fld):
-    """Look up a field, supporting dotted paths and case-insensitive keys."""
-    cur = event
-    for part in fld.split("."):
-        if not isinstance(cur, dict):
-            return None
-        if part in cur:
-            cur = cur[part]
-        else:
-            lk = {k.lower(): k for k in cur}
-            if part.lower() not in lk:
-                return None
-            cur = cur[lk[part.lower()]]
-    return cur
+    """Look up a field: dotted paths, flat dotted keys, case-insensitive keys."""
+    found = _resolve(event, fld.split("."))
+    return None if found is _MISSING else found
+
+
+@lru_cache(maxsize=512)
+def _glob(pattern):
+    """Translate a Sigma wildcard (* and ?) to a regex; everything else is literal."""
+    out = []
+    for ch in pattern:
+        out.append(".*" if ch == "*" else "." if ch == "?" else re.escape(ch))
+    return re.compile("".join(out), re.DOTALL)
+
+
+@lru_cache(maxsize=512)
+def _regex(pattern):
+    """Compile a rule regex. An unescaped `$` outside a character class becomes
+    `\\Z`: Python's `$` also matches before a trailing newline, which lets
+    `^abc$` match "abc\\n"."""
+    out, i, in_class = [], 0, False
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "\\" and i + 1 < len(pattern):
+            out.append(pattern[i:i + 2])
+            i += 2
+            continue
+        if in_class:
+            in_class = ch != "]"
+        elif ch == "[":
+            in_class = True
+            out.append(ch)
+            if pattern[i + 1:i + 2] == "^":
+                out.append("^")
+                i += 1
+            if pattern[i + 1:i + 2] == "]":  # leading ] is literal
+                out.append("\\]")
+                i += 1
+            i += 1
+            continue
+        elif ch == "$":
+            out.append(r"\Z")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return re.compile("".join(out))
 
 
 def _one(op, actual, expected):
     a, e = str(actual).lower(), str(expected).lower()
     if op == "equals":
         if "*" in e or "?" in e:
-            return fnmatch.fnmatchcase(a, e)
+            return _glob(e).fullmatch(a) is not None
         return a == e
     if op == "contains":
         return e in a
@@ -36,18 +94,32 @@ def _one(op, actual, expected):
     if op == "endswith":
         return a.endswith(e)
     if op == "re":
-        return re.search(str(expected), str(actual)) is not None
+        return _regex(str(expected)).search(str(actual)) is not None
     return False
+
+
+def _strings(node):
+    """Yield every scalar value in an event (not keys), as text."""
+    if isinstance(node, dict):
+        for v in node.values():
+            yield from _strings(v)
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            yield from _strings(v)
+    elif node is not None:
+        yield str(node).lower()
 
 
 def _matcher(m, event):
     if m.field == "*":
-        text = json.dumps(event).lower()
-        return any(str(v).lower() in text for v in m.values)
+        texts = list(_strings(event))
+        return any(str(v).lower() in t for v in m.values for t in texts)
     actual = _get(event, m.field)
     if actual is None:
         return any(v is None for v in m.values)  # `field: null` matches absence
-    hits = [v is not None and _one(m.op, actual, v) for v in m.values]
+    # A list-valued field matches if any element matches (Sigma semantics).
+    items = actual if isinstance(actual, list) else [actual]
+    hits = [v is not None and any(_one(m.op, it, v) for it in items) for v in m.values]
     return all(hits) if m.require_all else any(hits)
 
 
