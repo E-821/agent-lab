@@ -22,6 +22,7 @@ ATTACKS = [
     ("xss", "/vulnerabilities/xss_r/?name=%26lt%3Bscript%26gt%3B"),  # HTML-entity-encoded <script>
     ("xss", "/vulnerabilities/xss_r/?name=<ScRiPt>alert(1)</sCrIpT>"),
     ("cmdi", "/vulnerabilities/exec/?ip=127.0.0.1;cat /etc/passwd"),
+    ("cmdi", "/vulnerabilities/exec/?ip=127.0.0.1%0Awhoami"),  # newline separator (was an evasion)
     ("cmdi", "/vulnerabilities/exec/?ip=127.0.0.1%20%26%26%20whoami"),
     ("cmdi", "/vulnerabilities/exec/?ip=127.0.0.1|id"),
     ("cmdi", "/vulnerabilities/exec/?ip=" + quote("`uname -a`")),
@@ -75,7 +76,6 @@ BENIGN = [
 EVASIONS = [
     ("sqli", "/vulnerabilities/sqli/?id=1 AND ASCII(SUBSTRING(version(),1,1))>52"),
     ("sqli", "/vulnerabilities/sqli/?id=1' OR 'x' IN ('x')-- -"),
-    ("cmdi", "/vulnerabilities/exec/?ip=127.0.0.1%0Awhoami"),
     ("cmdi", "/vulnerabilities/exec/?ip=127.0.0.1;${PATH:0:1}bin${PATH:0:1}ls"),
     ("xss", "/vulnerabilities/xss_r/?name=<a href=//localhost/phish>click</a>"),
 ]
