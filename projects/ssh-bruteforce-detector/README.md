@@ -19,7 +19,7 @@ flowchart LR
 | Alert | Condition (per host + source IP, within `--window` s) |
 |---|---|
 | `brute_force` | ≥ `--threshold` failures (default 10 / 300 s) |
-| `password_spray` | ≥ `--spray-users` distinct usernames (default 5) with ≥5 failures |
+| `password_spray` | ≥ `--spray-users` distinct usernames (default 5) with ≥ `--spray-min-fails` failures (default 5) |
 | `successful_login_after_attack` | `Accepted` login within one window of an alert |
 
 Repeat alerts of one kind for the same source are suppressed for one window. Spray alerts use `username: "*"`.
