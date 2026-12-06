@@ -61,13 +61,14 @@ def test_gitleaks_no_duplicate_on_same_span(tmp_path):
     assert len(fs) == 1
 
 
-def test_repo_scan_skips_git_and_binary(tmp_path):
+def test_repo_scan_skips_git_but_not_nul_files(tmp_path):
     demo.build(str(tmp_path))
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "c").write_text(AWS)
     (tmp_path / "b.bin").write_bytes(b"\0\0" + AWS.encode())
     files = {f.file for f in scan_repo(str(tmp_path))}
-    assert ".git/c" not in files and "b.bin" not in files
+    # .git is excluded; a NUL-containing file must NOT be skipped (that was a bypass), see review.md
+    assert ".git/c" not in files and "b.bin" in files
     assert {"app/config.py", "deploy.env", "key.pem"} <= files
 
 
