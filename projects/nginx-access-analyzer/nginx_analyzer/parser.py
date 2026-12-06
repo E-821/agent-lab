@@ -7,7 +7,8 @@ from typing import Iterable, Iterator, Optional
 LINE_RE = re.compile(
     r'^(?P<ip>\S+) \S+ \S+ \[(?P<time>[^\]]+)\] '
     r'"(?P<request>(?:[^"\\]|\\.)*)" (?P<status>\d{3}) (?P<size>\d+|-)'
-    r'(?: "(?P<referer>(?:[^"\\]|\\.)*)" "(?P<ua>(?:[^"\\]|\\.)*)")?\s*$'
+    r'(?: "(?P<referer>(?:[^"\\]|\\.)*)" "(?P<ua>(?:[^"\\]|\\.)*)")?'
+    r'(?:\s+(?:"(?:[^"\\]|\\.)*"|\S+))*\s*$'
 )
 REQ_RE = re.compile(r'^(?P<method>[A-Z]+) (?P<path>\S+)(?: (?P<proto>\S+))?$')
 

@@ -13,18 +13,21 @@ def main(argv=None) -> int:
     p.add_argument("--flood-threshold", type=int, default=20, help="404s per window to flag")
     p.add_argument("--window", type=int, default=60, help="window seconds")
     a = p.parse_args(argv)
+    if a.window < 1 or a.flood_threshold < 1:
+        print("error: --window and --flood-threshold must be >= 1", file=sys.stderr)
+        return 2
     try:
         with open(a.logfile, errors="replace") as f:
             res = analyze(parse_lines(f), a.flood_threshold, a.window)
+        md = render(res)
+        if a.out:
+            with open(a.out, "w") as f:
+                f.write(md)
+        else:
+            sys.stdout.write(md)
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    md = render(res)
-    if a.out:
-        with open(a.out, "w") as f:
-            f.write(md)
-    else:
-        sys.stdout.write(md)
     return 0
 
 
