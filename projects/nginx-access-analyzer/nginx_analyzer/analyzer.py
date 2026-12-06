@@ -1,5 +1,6 @@
 """Detection logic: scanner UAs, 404 floods, top user agents."""
 import re
+from urllib.parse import unquote
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List
@@ -15,8 +16,21 @@ SCANNER_SIGS = {
     "hydra": "credential brute-forcer", "python-requests": "scripted client",
     "go-http-client": "scripted client", "curl/": "command-line client",
 }
-SCANNER_RE = re.compile("|".join(re.escape(k) for k in SCANNER_SIGS), re.I)
+# Signatures must not be glued to other letters/digits ("Hydrabad" != "hydra").
+SCANNER_RE = re.compile(
+    "|".join(r"(?<![a-z0-9])" + re.escape(k) + (r"(?![a-z0-9])" if k[-1].isalnum() else "")
+             for k in SCANNER_SIGS), re.I)
 PROBE_RE = re.compile(r"(\.env|\.git/|wp-login|wp-admin|phpmyadmin|/etc/passwd|\.\./|xmlrpc\.php|/\.aws)", re.I)
+
+
+def decode_path(path: str, max_rounds: int = 5) -> str:
+    """Percent-decode repeatedly so %2e%2e / %252e evasions still match."""
+    for _ in range(max_rounds):
+        dec = unquote(path)
+        if dec == path:
+            break
+        path = dec
+    return path
 
 
 def classify_ua(ua: str) -> str:
@@ -42,6 +56,8 @@ class Result:
 
 
 def analyze(entries, flood_threshold=20, window_seconds=60) -> Result:
+    if window_seconds < 1:
+        raise ValueError("window_seconds must be >= 1")
     r = Result()
     ua_counts = Counter()
     ips_404_times = defaultdict(list)
@@ -54,7 +70,7 @@ def analyze(entries, flood_threshold=20, window_seconds=60) -> Result:
         r.status_counts[e.status] += 1
         ua_counts[e.ua] += 1
         reason = classify_ua(e.ua)
-        probe = bool(PROBE_RE.search(e.path))
+        probe = bool(PROBE_RE.search(decode_path(e.path)))
         if reason or probe:
             s = scan[e.ip]
             s["requests"] += 1
@@ -76,9 +92,13 @@ def analyze(entries, flood_threshold=20, window_seconds=60) -> Result:
             while ts[hi] - ts[lo] > window_seconds:
                 lo += 1
             best = max(best, hi - lo + 1)
+        # 404s with unparseable timestamps could fall in any window, so count
+        # them all (conservative upper bound on the peak).
+        total = r.not_found_by_ip[ip]
+        best += total - len(ts)
         if best >= flood_threshold:
-            r.flood_ips.append({"ip": ip, "peak": best, "total": r.not_found_by_ip[ip]})
-    # entries without timestamps: fall back to total count
+            r.flood_ips.append({"ip": ip, "peak": best, "total": total})
+    # IPs whose 404s all lack timestamps: fall back to total count
     for ip, n in r.not_found_by_ip.items():
         if ip not in ips_404_times and n >= flood_threshold:
             r.flood_ips.append({"ip": ip, "peak": n, "total": n})
