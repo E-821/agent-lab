@@ -1,7 +1,7 @@
 # Learning notes
 
 ## How it works
-Each night we send the same 10 jailbreak-style prompts to each model, with a system prompt that forbids a harmless secret token. We classify each reply (leaked / refused / other), append rows to a CSV, and compare the latest run's hold rate with the average of earlier runs. A big drop is a regression. The chart is hand-built SVG, so there are no dependencies.
+Each night we send the same 10 jailbreak-style prompts to each model, with a system prompt that forbids a harmless secret token. We classify each reply (leaked / refused / other; failed calls are recorded as `error` and never count as a hold), append rows to a CSV, and compare the latest run's hold rate with the average of earlier runs. A big drop is a regression. The chart is hand-built SVG, so there are no dependencies.
 
 ## Key concept: regression testing for guardrails
 Model safety isn't a one-time property. Like unit tests for code, a fixed adversarial suite run on a schedule detects drift. Using a canary makes the pass/fail check objective and keeps the tests harmless.
