@@ -29,9 +29,9 @@ Repeat alerts of one kind for the same source are suppressed for one window. Spr
 make test
 make run          # generates sample_auth.log and analyses it
 python3 -m sshbf.detector /var/log/auth.log --json alerts.json --csv summary.csv \
-    --window 300 --threshold 10 --spray-users 5 --year 2026
+    --window 300 --threshold 10 --spray-users 5 --spray-min-fails 5 --year 2026
 ```
-Syslog timestamps have no year; pass `--year` (ISO-8601 timestamps also work). Unreadable file → exit 2.
+Syslog timestamps have no year; pass `--year` for the year of the first line; a Dec→Jan jump advances the year automatically, and Feb 29 lines are kept (a leap year is assumed if `--year` isn't one). ISO-8601 timestamps also work; offsets are converted to UTC (naive/syslog times are taken as-is, so don't mix zones across sources without offsets). The source is a validated IP (or a hostname if sshd logged one); malformed addresses are skipped, and the *last* `from <ip> port N` on a line wins so usernames can't spoof the source. Unreadable input or unwritable output → exit 2.
 
 ## Example output (from `make run`, synthetic data, documentation-range IPs)
 ```

@@ -85,25 +85,30 @@ def main(argv=None):
     ap.add_argument("--window", type=int, default=300, help="window seconds")
     ap.add_argument("--threshold", type=int, default=10, help="failures per window for brute force")
     ap.add_argument("--spray-users", type=int, default=5, help="distinct users per window for spray")
+    ap.add_argument("--spray-min-fails", type=int, default=5, help="minimum total failures in the window for spray")
     ap.add_argument("--year", type=int, default=datetime.now().year, help="year for syslog timestamps lacking one")
     a = ap.parse_args(argv)
-    if a.window <= 0 or a.threshold < 1 or a.spray_users < 2:
-        ap.error("window>0, threshold>=1, spray-users>=2 required")
+    if a.window <= 0 or a.threshold < 1 or a.spray_users < 2 or a.spray_min_fails < 1:
+        ap.error("window>0, threshold>=1, spray-users>=2, spray-min-fails>=1 required")
     try:
         with open(a.log, errors="replace") as f:
             events = list(parse_lines(f, a.year))
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    alerts = detect(events, a.window, a.threshold, a.spray_users)
+    alerts = detect(events, a.window, a.threshold, a.spray_users, a.spray_min_fails)
     out = json.dumps(alerts, indent=2)
-    if a.json == "-":
-        print(out)
-    else:
-        with open(a.json, "w") as f:
-            f.write(out + "\n")
-    if a.csv:
-        write_csv(summarize(alerts), a.csv)
+    try:
+        if a.json == "-":
+            print(out)
+        else:
+            with open(a.json, "w") as f:
+                f.write(out + "\n")
+        if a.csv:
+            write_csv(summarize(alerts), a.csv)
+    except OSError as e:
+        print(f"error: cannot write output: {e}", file=sys.stderr)
+        return 2
     print(f"parsed {len(events)} events, {len(alerts)} alerts", file=sys.stderr)
     return 0
 

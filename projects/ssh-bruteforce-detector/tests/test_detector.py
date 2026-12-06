@@ -76,3 +76,54 @@ def test_end_to_end(tmp_path):
 
 def test_missing_file(tmp_path):
     assert main([str(tmp_path / "nope")]) == 2
+
+
+# ---- regressions for reviewer findings ----
+def test_username_cannot_spoof_source_ip():
+    e = parse_line("Dec  5 03:10:00 h sshd[1]: Failed password for invalid user x from 10.0.0.5 port 1 from 198.51.100.7 port 22 ssh2", 2026)
+    assert e.ip == "198.51.100.7" and e.user == "x from 10.0.0.5 port 1"
+    e = parse_line("Dec  5 03:10:00 h sshd[1]: Failed password for a from 10.0.0.5 port 1 from 198.51.100.7 port 22 ssh2", 2026)
+    assert e.ip == "198.51.100.7"
+    e = parse_line("Dec  5 03:10:00 h sshd[1]: Failed publickey for root from 198.51.100.7 port 22 ssh2: RSA SHA256:abc", 2026)
+    assert e.ip == "198.51.100.7" and e.user == "root"
+
+def test_feb29_in_non_leap_year_kept():
+    e = parse_line("Feb 29 03:10:18 web01 sshd[1]: Failed password for root from 1.2.3.4 port 22", 2026)
+    assert e is not None and (e.ts.month, e.ts.day) == (2, 29)
+
+def test_year_rollover():
+    lines = ["Dec 31 23:59:58 h sshd[1]: Failed password for root from 1.2.3.4 port 22",
+             "Jan  1 00:00:02 h sshd[1]: Failed password for root from 1.2.3.4 port 22"]
+    a, b = list(parse_lines(lines, 2026))
+    assert (a.ts.year, b.ts.year) == (2026, 2027) and (b.ts - a.ts).total_seconds() == 4
+
+def test_iso_offset_converted_to_utc():
+    a = parse_line("2026-12-05T03:10:18+05:00 h sshd[1]: Failed password for r from 1.2.3.4 port 1", 2026)
+    b = parse_line("2026-12-04T22:10:18+00:00 h sshd[1]: Failed password for r from 1.2.3.4 port 1", 2026)
+    assert a.ts == b.ts
+
+def test_source_validation():
+    mk = lambda s: parse_line(f"Dec  5 03:10:00 h sshd[1]: Failed password for root from {s} port 22", 2026)
+    assert mk("1.2.3.4.5.6") is None
+    assert mk("2001:DB8::1").ip == "2001:db8::1"
+    assert mk("fe80::1%eth0").ip == "fe80::1%eth0"
+    assert mk("bad-host.example.net").ip == "bad-host.example.net"
+    assert mk("bad/host!") is None
+
+def test_unwritable_output_returns_2(tmp_path):
+    log = tmp_path / "a.log"
+    log.write_text("\n".join(gen()) + "\n")
+    assert main([str(log), "--json", str(tmp_path / "no" / "x.json")]) == 2
+    assert main([str(log), "--csv", str(tmp_path / "no" / "x.csv"), "--json", str(tmp_path / "o.json")]) == 2
+
+def test_spray_min_fails_configurable():
+    evs = [ev(i, user=f"u{i % 2}") for i in range(4)]
+    assert detect(evs, brute_threshold=50, spray_users=2) == []
+    assert len(detect(evs, brute_threshold=50, spray_users=2, spray_min_fails=4)) == 1
+
+def test_cli_spray_min_fails(tmp_path):
+    log = tmp_path / "a.log"
+    log.write_text("".join(f"Dec  5 03:10:0{i} h sshd[1]: Failed password for u{i%2} from 1.2.3.4 port 22 ssh2\n" for i in range(4)))
+    j = tmp_path / "o.json"
+    main([str(log), "--json", str(j), "--spray-users", "2", "--spray-min-fails", "4", "--threshold", "50"])
+    assert [a["type"] for a in json.loads(j.read_text())] == ["password_spray"]
