@@ -7,9 +7,11 @@ replaceComments; actions id, msg, deny, pass, status, setvar (=n, =+n).
 Not a replacement for ModSecurity - it exists so rules can be unit-tested offline.
 """
 from __future__ import annotations
-import html, re
+import html, json, re
+from email.parser import BytesParser
+from email.policy import HTTP
 from dataclasses import dataclass, field
-from urllib.parse import parse_qsl, unquote_plus, urlsplit
+from urllib.parse import parse_qsl, unquote_plus
 
 
 @dataclass
@@ -20,19 +22,72 @@ class Request:
     body: str = ""
 
     @property
+    def _ctype(self) -> str:
+        return {k.lower(): v for k, v in self.headers.items()}.get("content-type", "").lower()
+
+    @property
+    def _body_args(self):
+        """Body parsed into (name, value) pairs, or None if the body is opaque."""
+        if not self.body:
+            return []
+        ct = self._ctype
+        if "x-www-form-urlencoded" in ct:
+            return parse_qsl(self.body, keep_blank_values=True)
+        if "json" in ct:
+            try:
+                return _flatten_json(json.loads(self.body))
+            except (ValueError, RecursionError):
+                return None
+        if ct.startswith("multipart/"):
+            try:
+                msg = BytesParser(policy=HTTP).parsebytes(
+                    f"Content-Type: {self._ctype_raw}\r\n\r\n".encode() + self.body.encode("utf-8", "surrogateescape"))
+                out = []
+                for part in msg.iter_parts():
+                    name = part.get_param("name", header="content-disposition") or ""
+                    fn = part.get_filename()
+                    payload = part.get_payload(decode=True) or b""
+                    out.append((str(name), payload.decode("utf-8", "replace")))
+                    if fn:
+                        out.append(("filename", str(fn)))
+                return out
+            except Exception:
+                return None
+        return None
+
+    @property
+    def _ctype_raw(self) -> str:
+        return {k.lower(): v for k, v in self.headers.items()}.get("content-type", "")
+
+    @property
     def args(self) -> list[tuple[str, str]]:
-        q = urlsplit(self.uri).query
-        out = parse_qsl(q, keep_blank_values=True)
-        ctype = {k.lower(): v for k, v in self.headers.items()}.get("content-type", "")
-        if self.body and "x-www-form-urlencoded" in ctype:
-            out += parse_qsl(self.body, keep_blank_values=True)
-        return out
+        # Servers treat everything after the first '?' as the query, '#' included
+        # (a fragment is never sent by a real client), so don't use urlsplit() here.
+        out = parse_qsl(self.uri.partition("?")[2], keep_blank_values=True)
+        return out + (self._body_args or [])
+
+    @property
+    def raw_body(self) -> str:
+        """Body text for variables that need it: only when it was NOT parsed into ARGS."""
+        return self.body if self._body_args is None else ""
 
     @property
     def cookies(self) -> list[tuple[str, str]]:
         raw = {k.lower(): v for k, v in self.headers.items()}.get("cookie", "")
         return [tuple(p.strip().split("=", 1)) if "=" in p else (p.strip(), "")
                 for p in raw.split(";") if p.strip()]
+
+
+def _flatten_json(o, key=""):
+    if isinstance(o, dict):
+        out = []
+        for k, v in o.items():
+            out.append(("json.key", str(k)))
+            out += _flatten_json(v, str(k))
+        return out
+    if isinstance(o, list):
+        return [p for v in o for p in _flatten_json(v, key)]
+    return [(key, "" if o is None else str(o))]
 
 
 def _url_decode(s):  # %uXXXX too, as in ModSecurity
@@ -74,6 +129,10 @@ def _split_actions(s: str):
     return [p.strip() for p in parts if p.strip()]
 
 
+SUPPORTED_ACTIONS = {"id", "phase", "msg", "deny", "pass", "status", "nolog", "log", "auditlog",
+                     "noauditlog", "tag", "severity", "setenv"}
+
+
 def _parse_actions(s: str):
     actions, transforms, setvars = {}, [], []
     for a in _split_actions(s):
@@ -86,8 +145,10 @@ def _parse_actions(s: str):
                 transforms.append(v.lower())
         elif k == "setvar":
             setvars.append(v)
-        else:
+        elif k in SUPPORTED_ACTIONS:
             actions[k] = v
+        else:
+            raise ValueError(f"unsupported action {k!r} (it would be silently ignored)")
     return actions, transforms, setvars
 
 
@@ -149,7 +210,7 @@ class WAF:
         if name == "ARGS_NAMES": return [k for k, _ in req.args]
         if name == "REQUEST_URI": return [req.uri]
         if name == "REQUEST_COOKIES": return [v for _, v in req.cookies]
-        if name == "REQUEST_BODY": return [req.body]
+        if name == "REQUEST_BODY": return [req.raw_body] if req.raw_body else []
         if name == "REQUEST_HEADERS":
             h = {k.lower(): v for k, v in req.headers.items()}
             return [h[sel.lower()]] if sel and sel.lower() in h else ([] if sel else list(h.values()))
@@ -182,6 +243,9 @@ class WAF:
 
     @staticmethod
     def _match(r, val, tx):
+        if r.operator in ("ge", "gt") and any(
+                m.lower() not in tx for m in re.findall(r"%\{tx\.(\w+)\}", r.argument)):
+            return False  # unset macro: never match (an unset threshold must not mean 0)
         arg = re.sub(r"%\{tx\.(\w+)\}", lambda m: str(tx.get(m.group(1).lower(), 0)), r.argument)
         if r.operator == "rx": return bool(r_rx(arg, val))
         if r.operator == "contains": return arg in val
