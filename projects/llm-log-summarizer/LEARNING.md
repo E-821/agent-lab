@@ -16,6 +16,6 @@ instructions, validate outputs against ground truth, and keep deterministic guar
    By planting instructions in log fields (e.g. a username) to downgrade severity or hide events. Mitigate with
    data fencing, output validation, and a rule-based severity floor the model can't override.
 2. **Why verify the evidence line against the source?**
-   Models hallucinate; an analyst acting on invented evidence wastes time or misses the real issue. A substring check makes evidence auditable.
+   Models hallucinate; an analyst acting on invented evidence wastes time or misses the real issue. A substring check against the event message makes evidence auditable; a minimum length stops the model passing with a single character.
 3. **Why run the model locally?**
    Logs hold sensitive hostnames, IPs and usernames; local inference avoids sending them to third parties, and works offline.
