@@ -1,0 +1,7 @@
+title: SQL injection pattern in container log
+id: lab-0006
+level: high
+detection:
+  sqli:
+    log|contains: ["' OR 1=1", 'UNION SELECT']
+  condition: sqli

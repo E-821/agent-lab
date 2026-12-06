@@ -1,0 +1,10 @@
+title: Office app spawning command shell
+id: lab-0001
+level: high
+logsource: {product: windows, category: process_creation}
+detection:
+  parent:
+    ParentImage|endswith: ['\WINWORD.EXE', '\EXCEL.EXE']
+  child:
+    NewProcessName|endswith: ['\cmd.exe', '\powershell.exe']
+  condition: parent and child

@@ -1,0 +1,4 @@
+{"program":"sshd","message":"Failed password for root from 203.0.113.9 port 4022 ssh2","host":"web01"}
+{"program":"sshd","message":"Accepted publickey for deploy from 10.0.0.7 port 5011 ssh2","host":"web01"}
+{"program":"sudo","message":"alice : TTY=pts/0 ; COMMAND=/bin/cat /etc/shadow","host":"web01"}
+{"program":"cron","message":"(root) CMD (/usr/local/bin/backup.sh)","host":"web01"}

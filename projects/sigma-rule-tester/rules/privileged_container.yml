@@ -1,0 +1,7 @@
+title: Privileged container
+id: lab-0007
+level: medium
+detection:
+  sel:
+    HostConfig.Privileged: true
+  condition: sel

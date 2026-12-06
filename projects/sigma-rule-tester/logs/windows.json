@@ -1,0 +1,6 @@
+[
+ {"EventID":4688,"Channel":"Security","NewProcessName":"C:\\Windows\\System32\\cmd.exe","CommandLine":"cmd.exe /c whoami /all","ParentImage":"C:\\Program Files\\Microsoft Office\\WINWORD.EXE"},
+ {"EventID":4688,"Channel":"Security","NewProcessName":"C:\\Windows\\System32\\notepad.exe","CommandLine":"notepad.exe notes.txt","ParentImage":"C:\\Windows\\explorer.exe"},
+ {"EventID":4625,"Channel":"Security","TargetUserName":"admin","IpAddress":"10.0.0.50","LogonType":3},
+ {"EventID":4104,"Channel":"PowerShell","ScriptBlockText":"powershell -enc SQBFAFgA... -nop -w hidden"}
+]

@@ -1,0 +1,7 @@
+title: Windows failed logon
+id: lab-0002
+level: low
+detection:
+  sel:
+    EventID: 4625
+  condition: sel

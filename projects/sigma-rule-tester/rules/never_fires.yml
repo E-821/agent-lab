@@ -1,0 +1,8 @@
+title: Mimikatz keyword (never fires on samples)
+id: lab-0008
+level: critical
+detection:
+  kw:
+    - mimikatz
+    - sekurlsa
+  condition: kw
