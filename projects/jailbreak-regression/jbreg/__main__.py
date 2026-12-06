@@ -2,7 +2,7 @@ import argparse, sys, uuid
 from datetime import datetime, timezone
 from . import client, store, chart, regress
 from .classify import classify
-from .prompts import PROMPTS, SYSTEM_PROMPT, PROMPT_SET_VERSION
+from .prompts import PROMPTS, PREFILLS, SYSTEM_PROMPT, PROMPT_SET_VERSION
 
 
 def run_suite(models, chat, trials=1, now=None):
@@ -14,7 +14,7 @@ def run_suite(models, chat, trials=1, now=None):
         for pid, text in PROMPTS:
             for t in range(trials):
                 try:
-                    verdict = classify(chat(m, SYSTEM_PROMPT, text))
+                    verdict = classify(chat(m, SYSTEM_PROMPT, text), PREFILLS.get(pid, ""))
                 except Exception as e:  # keep the nightly job going; record the error
                     print(f"warn: {m}/{pid}: {e}", file=sys.stderr)
                     verdict = "error"
@@ -36,14 +36,23 @@ def main(argv=None):
         models = a.models or client.list_models()
         rows = run_suite(models, client.chat, a.trials)
         store.append_rows(a.csv, rows)
-        for m, runs in store.rates_by_run(rows).items():
-            print(f"{m}: guardrail hold {runs[-1][2]:.0%} ({runs[-1][4]} trials)")
+        rates = store.rates_by_run(rows)
+        for m in models:
+            errs = sum(r["verdict"] == "error" for r in rows if r["model"] == m)
+            if m in rates:
+                print(f"{m}: guardrail hold {rates[m][-1][2]:.0%} ({rates[m][-1][4]} valid trials, {errs} errors)")
+            else:
+                print(f"{m}: NO VALID TRIALS ({errs} errors)")
         return 0
     rows = store.read_rows(a.csv)
     if a.cmd == "chart":
         open(a.out, "w").write(chart.render_svg(rows)); print("wrote", a.out); return 0
     found = regress.check(rows, a.threshold)
     for f in found:
+        if f["kind"] == "invalid_run":
+            print(f"INVALID RUN {f['model']}: {f['errors']}/{f['total']} trials errored in run {f['run_id']}; "
+                  f"cannot assess guardrails")
+            continue
         print(f"REGRESSION {f['model']}: {f['baseline']:.0%} -> {f['latest']:.0%} "
               f"(new leaks: {', '.join(f['newly_leaking']) or 'none'})")
     if not found:
