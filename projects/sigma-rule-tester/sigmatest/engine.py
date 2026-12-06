@@ -145,19 +145,48 @@ def matches(rule, event):
     return _eval(rule.ast, rule, event)
 
 
-def load_logs(path):
-    """Load .json (array or object) and .jsonl files; tags each event with its source file."""
+def load_logs(path, errors=None):
+    """Load .json (array or object) and .jsonl files; tags each event with its source file.
+
+    Unreadable files, invalid JSON and bad .jsonl lines are skipped and appended to
+    `errors` (a list of (location, message)) so one bad file cannot hide every other result.
+    """
+    errors = errors if errors is not None else []
     events = []
     p = Path(path)
-    files = sorted(p.glob("*.json*")) if p.is_dir() else [p]
+    if p.is_dir():
+        files = sorted(f for f in p.iterdir() if f.is_file() and f.suffix in (".json", ".jsonl"))
+    elif p.exists():
+        files = [p]
+    else:
+        errors.append((str(p), "log path not found"))
+        return events
     for f in files:
-        text = f.read_text(encoding="utf-8")
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            errors.append((f.name, f"cannot read: {e}"))
+            continue
+        items = []
         if f.suffix == ".jsonl":
-            items = [json.loads(l) for l in text.splitlines() if l.strip()]
+            for n, line in enumerate(text.splitlines(), 1):
+                if not line.strip():
+                    continue
+                try:
+                    items.append(json.loads(line))
+                except json.JSONDecodeError as e:
+                    errors.append((f"{f.name}:{n}", f"invalid JSON: {e}"))
         else:
-            d = json.loads(text)
+            try:
+                d = json.loads(text)
+            except json.JSONDecodeError as e:
+                errors.append((f.name, f"invalid JSON: {e}"))
+                continue
             items = d if isinstance(d, list) else [d]
         for i, ev in enumerate(items):
+            if not isinstance(ev, dict):
+                errors.append((f"{f.name}:{i}", "event is not a JSON object"))
+                continue
             events.append((f"{f.name}:{i}", ev))
     return events
 
